@@ -1,0 +1,16 @@
+# Generated build outputs
+build/
+Debug/
+Release/
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+
+# Local IDE and OS state
+.DS_Store
+.metadata/
+.idea/
+.vscode/

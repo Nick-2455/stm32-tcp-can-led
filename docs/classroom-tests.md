@@ -1,38 +1,15 @@
-# Classroom test checklist
+# Classroom hardware checklist
 
-All checks below are pending. This repository currently contains documentation only.
-
-## Bring
-
-- Two STM32F769I-DISCO boards and appropriate power/debug cables.
-- Ethernet cabling and a compatible network arrangement for both boards.
-- The classroom CAN shield, LM3S2110 node and required CAN wiring/termination.
-- A computer with the project toolchain and debugger.
-
-Confirm the actual component ratings and connections before powering the CAN setup.
-
-## Test in stages
+Offline tests and builds do not verify hardware. Bring two STM32F769I-DISCO boards, power/debug cables, and a direct RJ45 cable or isolated switch. No CAN shield or external LED node is required for these stages. Follow classroom power and debugger procedures before handling equipment; do not use live rewiring as a failure test.
 
 | Stage | Action | Expected evidence |
 | --- | --- | --- |
-| Build | Build each standalone project | Build command and exit status for each board |
-| TCP | Send a test request from client to server | Server receives the complete request; client receives a complete reply |
-| Button | Press the client button once | One logical request after debounce |
-| CAN only | Send ON, then OFF from the server | Observe the external LED and record CAN transmission result separately |
-| End to end | Request LED action from client | LED action observed; client receives the correctly described transmission result |
-| Failure | Test disconnected links with power-safe handling | Bounded failure/timeout; no false success claim |
+| Build | Run `make test` and `make -j6 firmware` | Both maps pass the SRAM1 check; both image sets are present |
+| Link | With the correct image on each board, verify link LEDs on the isolated connection | Both PHYs negotiate; if direct does not work, try the isolated switch |
+| Button | Start both boards, wait for link, then press and hold PA0 once | `client_sequence` and `server_accepted` each increment once; `client_result` is `CLIENT_ACCEPTED` |
+| Repeat | Release for at least 50 ms and press again | One new sequence and one new server validation |
+| Link absent | Boot the client with no Ethernet link and press PA0 | `CLIENT_NO_LINK`; no false acceptance and no queued request |
+| Peer absent | Use an isolated switch with client link up but no server endpoint | Attempt fails or reports `CLIENT_TIMEOUT` within the connect budget |
+| Recovery | Restore the agreed connection and repeat after link negotiation | A fresh press connects and receives a matching reply without a reset |
 
-Do not disconnect or rewire powered hardware to create a failure test. Agree on a safe test arrangement first.
-
-## Record each session
-
-```text
-Date:
-Commit:
-Boards and external node:
-Network/IP settings:
-Build results:
-Tests attempted and observed outcomes:
-Failures or untested items:
-Next step:
-```
+Record image/commit, board roles, direct or switch wiring, debug values observed, and any failed or untested stages. CAN transmission and physical LED state require independent future tests and must not be inferred from TCP `ACCEPTED`.

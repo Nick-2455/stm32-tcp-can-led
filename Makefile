@@ -1,0 +1,25 @@
+HOST_CC ?= cc
+LWIP := vendor/Middlewares/Third_Party/LwIP
+APP := placa-cliente/app.c placa-servidor/app.c
+.PHONY: all test focused firmware client server
+all: test firmware
+
+tests/build/test_tcp: tests/test_tcp.c $(APP) $(wildcard common/*.h) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
+	mkdir -p "$(@D)"
+	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror -Icommon -I"$(LWIP)/src/include" -I"$(LWIP)/system" tests/test_tcp.c placa-cliente/app.c placa-servidor/app.c -o "$@"
+
+focused: tests/build/test_tcp tests/run_tcp.py
+	python3 -B tests/run_tcp.py "$<"
+
+tests/build/test_phy: tests/test_phy.c common/lan8742.h common/stm32f7xx_hal_conf.h
+	mkdir -p "$(@D)"
+	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror tests/test_phy.c -o "$@"
+
+test: focused tests/build/test_phy
+	./tests/build/test_phy
+
+firmware: client server
+client:
+	$(MAKE) -C placa-cliente firmware
+server:
+	$(MAKE) -C placa-servidor firmware

@@ -1,44 +1,45 @@
-# STM32 TCP-to-CAN LED
+# STM32 Ethernet button baseline
 
-Two STM32F769I-DISCO boards communicate over Ethernet/TCP. The client requests an action; the server forwards an LED command over CAN to an external LM3S2110 node and returns a result.
+Two STM32F769I-DISCO boards exchange a request and a correlated reply over Ethernet/TCP. Press the client’s blue user button (PA0) once after link-up. The server validates the request and replies `ACCEPTED` or `BAD_REQUEST`. **`ACCEPTED` means request validation only.** Neither board drives an application LED or sends CAN frames. The external LM3S2110 node is not needed for this baseline.
 
-**Status: repository scaffold only. No firmware, build configuration, IP addresses or hardware validation yet.**
+## Offline build and test
 
-```text
-Client STM32 (button) -- Ethernet/TCP --> Server STM32 -- CAN --> LM3S2110 LED
-                     <-- TCP result ---
+From the repository root:
+
+```sh
+make test                # Host C compiler and Python 3; no sockets or boards
+make -j6 firmware        # Build both images and validate both linker maps
+make -C placa-cliente    # Build just the client
+make -C placa-servidor   # Build just the server
 ```
 
-## Layout
+Firmware produces `<board>/build/<board>.{elf,hex,bin,map}`. It requires GNU Arm Embedded tools and Python 3. The default `GCC_PATH` in [`common/firmware.mk`](common/firmware.mk) is the classroom-approved STM32CubeIDE GNU Arm 14.3 toolchain. Override it with `make firmware GCC_PATH=/path/to/toolchain/bin`, or use `make firmware GCC_PATH=` if `arm-none-eabi-gcc`, `objcopy` and `size` (all prefixed `arm-none-eabi-`) are already on `PATH`. Build scripts do not access the network, flash boards, or require any sibling project. The shared linker script places Ethernet DMA, stack and data in SRAM1; the firmware leaves both caches disabled.
 
-- `placa-cliente/`: button input, TCP request and result handling.
-- `placa-servidor/`: TCP server, CAN forwarding and result handling.
-- `docs/classroom-tests.md`: staged classroom test checklist.
+## Verification status
 
-## Proposed behavior
+Fresh offline checks passed: all ten TCP host scenarios, LAN8742 PHY tests, both ARM firmware builds and both SRAM1 map checks. The builds report legacy HAL unused-parameter warnings and newlib `nosys` warnings for unimplemented file I/O system calls; they are not warning-free. Historical test-first RED evidence is unavailable.
 
-1. Press the client board button.
-2. Client requests LED ON or OFF over TCP.
-3. Server transmits the corresponding CAN frame.
-4. Server reports CAN transmission success or failure to the client.
+Independent verification is **pending**: its access setup stalled and timed out before it produced a verdict. These local checks do not replace that review or demonstrate operation on physical boards. Every hardware stage below remains untested; CAN and the external LED remain deferred.
 
-The existing class CAN exercise uses standard ID `0x700`, DLC 1, payload `0x01` (ON) or `0x00` (OFF), at 250 kbit/s. Reconfirm these settings against the available classroom hardware before implementation.
+## Ethernet
 
-**CAN transmission success is not confirmation that the external application's LED changed.** An executed-action acknowledgement requires a response protocol from the external node; that is not established by the existing exercise. TCP message framing and exact response strings remain to be defined.
+| Board | IPv4 / mask | Locally administered MAC | TCP |
+| --- | --- | --- | --- |
+| [Client](placa-cliente/) | `192.168.77.1/24` | `02:00:00:00:77:01` | Dials `192.168.77.2:5000` |
+| [Server](placa-servidor/) | `192.168.77.2/24` | `02:00:00:00:77:02` | Listens on port `5000` |
 
-## Development order
+Use an isolated switch with both boards on the same VLAN, or connect the RJ45 ports directly. If direct wiring will not negotiate a link, use the switch; direct copper wiring depends on PHY auto-MDI/MDI-X and may otherwise need a crossover cable. No gateway, DHCP, host IP change, or Internet access is required. Do not attach these static addresses or the legacy classroom stack to a shared or untrusted network. Avoid running duplicate boards with the same image on the same LAN.
 
-1. Establish TCP request/response between the two boards.
-2. Trigger a request from the client button.
-3. Integrate the existing CAN LED exercise on the server.
-4. Return a truthful transmission result and test failure paths.
+## Wire protocol
 
-No car, Bluetooth, additional sensors or mobile app is required for this baseline.
+TCP is a byte stream. Each frame is exactly six bytes; there is no delimiter or padding.
 
-## Version control
+| Offset | Size | Value |
+| --- | --- | --- |
+| 0 | 1 | Magic/version `0x54` |
+| 1 | 1 | `0x01` request; `0x81` ACCEPTED; `0x82` BAD_REQUEST |
+| 2 | 4 | Request sequence, unsigned big-endian; echoed unchanged in replies |
 
-Commit only a reviewed work unit and record what was tested. A software build does not establish physical hardware success. Never commit credentials, local IDE state or generated build outputs.
+Example: `54 01 00 00 00 01` → `54 81 00 00 00 01`. A complete frame with the wrong magic or request opcode returns `BAD_REQUEST` with the same four sequence bytes, e.g. `53 01 00 00 00 02` → `54 82 00 00 00 02`. The server retains partial frames between reads, consumes coalesced frames in order, and discards an incomplete final frame on EOF without sending an acknowledgment. There is no attempt to resynchronize a misaligned stream. The client writes one frame per connection and requires one matching reply, then closes. A wrong sequence, magic or reply opcode cannot produce `ACCEPTED`.
 
-## Next step
-
-Prepare independently buildable client and server projects, reusing the class TCP exercise without modifying the original class projects. See [classroom tests](docs/classroom-tests.md).
+See [classroom checks](docs/classroom-tests.md) for hardware validation and [vendor provenance](docs/vendor-provenance.md) for dependency and license locations.

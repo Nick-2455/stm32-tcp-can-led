@@ -1,0 +1,4 @@
+-std=c11
+-I../common
+-I../vendor/Middlewares/Third_Party/LwIP/src/include
+-I../vendor/Middlewares/Third_Party/LwIP/system

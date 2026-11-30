@@ -17,9 +17,9 @@ Firmware produces `<board>/build/<board>.{elf,hex,bin,map}`. It requires GNU Arm
 
 ## Verification status
 
-Fresh offline checks passed: all ten TCP host scenarios, LAN8742 PHY tests, both ARM firmware builds and both SRAM1 map checks. The builds report legacy HAL unused-parameter warnings and newlib `nosys` warnings for unimplemented file I/O system calls; they are not warning-free. Historical test-first RED evidence is unavailable.
+Independent offline verification **passed** on the isolated firmware snapshot `a3bbe91`: both ARM firmware builds, both SRAM1 map checks, and three extra TCP probes (`retry-fin`, `blocked-expiry`, and `wrap-invalid`). `make test` now runs those probes alongside the original ten TCP host scenarios and LAN8742A PHY tests. The firmware builds report legacy HAL unused-parameter warnings and newlib `nosys` warnings for unimplemented file I/O system calls; they are not warning-free. Historical test-first RED evidence is unavailable.
 
-Independent verification is **pending**: the first attempt timed out during access setup. A separately authorized attempt without external setup returned unavailable because the verifier requires an isolated scratch copy. Neither attempt ran independent probes or produced a verdict. The isolation/access prerequisite must be resolved before any newly authorized attempt. These local checks do not replace that review or demonstrate operation on physical boards. Every hardware stage below remains untested; CAN and the external LED remain deferred.
+The host tests use raw TCP API fakes, not the real lwIP stack. In particular, the mocked `tcp_close()` branches returning `ERR_MEM` exercise defensive handling only; the vendored `tcp.c` defers the close when sending FIN returns `ERR_MEM` and returns `ERR_OK` to the caller. These checks are not real-stack integration or physical-board proof. All [hardware checks](docs/classroom-tests.md) remain untested; CAN and the external LED remain deferred.
 
 ## Ethernet
 

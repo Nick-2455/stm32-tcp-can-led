@@ -15,8 +15,15 @@ tests/build/test_phy: tests/test_phy.c common/lan8742.h common/stm32f7xx_hal_con
 	mkdir -p "$(@D)"
 	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror tests/test_phy.c -o "$@"
 
-test: focused tests/build/test_phy
+tests/build/independent: tests/independent.c tests/test_tcp.c $(APP) $(wildcard common/*.h) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
+	mkdir -p "$(@D)"
+	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror -Icommon -I"$(LWIP)/src/include" -I"$(LWIP)/system" "$<" $(APP) -o "$@"
+
+test: focused tests/build/test_phy tests/build/independent
 	./tests/build/test_phy
+	./tests/build/independent retry-fin
+	./tests/build/independent blocked-expiry
+	./tests/build/independent wrap-invalid
 
 firmware: client server
 client:

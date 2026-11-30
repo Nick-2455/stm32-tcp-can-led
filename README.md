@@ -19,7 +19,7 @@ Firmware produces `<board>/build/<board>.{elf,hex,bin,map}`. It requires GNU Arm
 
 Fresh offline checks passed: all ten TCP host scenarios, LAN8742 PHY tests, both ARM firmware builds and both SRAM1 map checks. The builds report legacy HAL unused-parameter warnings and newlib `nosys` warnings for unimplemented file I/O system calls; they are not warning-free. Historical test-first RED evidence is unavailable.
 
-Independent verification is **pending**: its access setup stalled and timed out before it produced a verdict. These local checks do not replace that review or demonstrate operation on physical boards. Every hardware stage below remains untested; CAN and the external LED remain deferred.
+Independent verification is **pending**: the first attempt timed out during access setup. A separately authorized attempt without external setup returned unavailable because the verifier requires an isolated scratch copy. Neither attempt ran independent probes or produced a verdict. The isolation/access prerequisite must be resolved before any newly authorized attempt. These local checks do not replace that review or demonstrate operation on physical boards. Every hardware stage below remains untested; CAN and the external LED remain deferred.
 
 ## Ethernet
 

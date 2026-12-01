@@ -5,11 +5,14 @@ Offline tests and builds do not verify hardware. Bring two STM32F769I-DISCO boar
 | Stage | Action | Expected evidence |
 | --- | --- | --- |
 | Build | Run `make test` and `make -j6 firmware` | Both maps pass the SRAM1 check; both image sets are present |
+| Startup | Flash and verify each corrected image on its assigned board, reset, and check both boards before testing Ethernet | `uwTick` advances on each board, the `IC` and `DC` bits in `SCB->CCR` are clear, and neither board enters HardFault |
 | Link | With the correct image on each board, verify link LEDs on the isolated connection | Both PHYs negotiate; if direct does not work, try the isolated switch |
 | Button | Start both boards, wait for link, then press and hold PA0 once | `client_sequence` and `server_accepted` each increment once; `client_result` is `CLIENT_ACCEPTED` |
 | Repeat | Release for at least 50 ms and press again | One new sequence and one new server validation |
 | Link absent | Boot the client with no Ethernet link and press PA0 | `CLIENT_NO_LINK`; no false acceptance and no queued request |
 | Peer absent | Use an isolated switch with client link up but no server endpoint | Attempt fails or reports `CLIENT_TIMEOUT` within the connect budget |
 | Recovery | Restore the agreed connection and repeat after link negotiation | A fresh press connects and receives a matching reply without a reset |
+
+The baseline client entered HardFault in the legacy D-cache disable routine before the first tick. Host cache tests check the software policy only; they do not execute the Cortex-M7 maintenance instructions and cannot rule out a repeat of that fault. If startup fails, record the tick, cache bits and fault status registers before calling any TCP test a pass.
 
 Record image/commit, board roles, direct or switch wiring, debug values observed, and any failed or untested stages. CAN transmission and physical LED state require independent future tests and must not be inferred from TCP `ACCEPTED`.

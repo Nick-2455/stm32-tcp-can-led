@@ -2,6 +2,7 @@
 #include "app_tcp.h"
 #include "ethernetif.h"
 #include "stm32f7xx_hal.h"
+#include "cache.h"
 #include "lwip/init.h"
 #include "lwip/sys.h"
 #include "lwip/timeouts.h"
@@ -48,8 +49,7 @@ _Noreturn void board_run(uint8_t host, void (*init)(void), void (*step)(bool))
 {
     if (HAL_Init() != HAL_OK) fail(1);
     /* Legacy HAL Ethernet DMA baseline: SRAM1 only and no caches. */
-    SCB_DisableICache();
-    SCB_DisableDCache();
+    board_disable_caches();
     clock_init();
     lwip_init();
     ip4_addr_t address = APP_ADDRESS(host);

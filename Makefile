@@ -26,7 +26,12 @@ tests/build/test_cache: tests/test_cache.c common/cache.h
 cache-test: tests/build/test_cache
 	./tests/build/test_cache
 
-test: focused cache-test tests/build/test_phy tests/build/independent
+tests/build/cache_repeat: tests/cache_repeat.c common/cache.h
+	mkdir -p "$(@D)"
+	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror -Icommon "$<" -o "$@"
+
+test: focused cache-test tests/build/test_phy tests/build/independent tests/build/cache_repeat
+	./tests/build/cache_repeat
 	./tests/build/test_phy
 	./tests/build/independent retry-fin
 	./tests/build/independent blocked-expiry

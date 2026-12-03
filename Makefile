@@ -1,7 +1,7 @@
 HOST_CC ?= cc
 LWIP := vendor/Middlewares/Third_Party/LwIP
 APP := placa-cliente/app.c placa-servidor/app.c
-.PHONY: all test focused cache-test firmware client server
+.PHONY: all test focused cache-test link-test firmware client server
 all: test firmware
 
 tests/build/test_tcp: tests/test_tcp.c $(APP) $(wildcard common/*.h) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
@@ -30,7 +30,19 @@ tests/build/cache_repeat: tests/cache_repeat.c common/cache.h
 	mkdir -p "$(@D)"
 	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror -Icommon "$<" -o "$@"
 
-test: focused cache-test tests/build/test_phy tests/build/independent tests/build/cache_repeat
+tests/build/test_link: tests/test_link.c tests/link_stubs/stm32f7xx_hal.h common/ethernetif.c common/ethernetif.h common/lan8742.h common/stm32f7xx_hal_conf.h
+	mkdir -p "$(@D)"
+	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror '-D__DSB()=((void)0)' -Itests/link_stubs -Icommon -I"$(LWIP)/src/include" -I"$(LWIP)/system" "$<" -o "$@"
+
+tests/build/link_extra: tests/link_extra.c tests/test_link.c tests/link_stubs/stm32f7xx_hal.h common/ethernetif.c common/ethernetif.h common/lan8742.h common/stm32f7xx_hal_conf.h
+	mkdir -p "$(@D)"
+	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror '-D__DSB()=((void)0)' -Itests/link_stubs -Icommon -I"$(LWIP)/src/include" -I"$(LWIP)/system" "$<" -o "$@"
+
+link-test: tests/build/test_link tests/build/link_extra
+	./tests/build/test_link
+	./tests/build/link_extra
+
+test: focused cache-test link-test tests/build/test_phy tests/build/independent tests/build/cache_repeat
 	./tests/build/cache_repeat
 	./tests/build/test_phy
 	./tests/build/independent retry-fin

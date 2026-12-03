@@ -130,7 +130,9 @@ void ethernetif_poll_link(struct netif *netif)
             PHY_AUTONEGOTIATION | PHY_RESTART_AUTONEGOTIATION) != HAL_OK) return;
         negotiation_started = true;
     }
-    unsigned mode = lan8742_link_mode(read_phy);
+    int observed_mode = lan8742_link_mode(read_phy);
+    if (observed_mode == LAN8742_MODE_UNREADABLE) return;
+    unsigned mode = (unsigned)observed_mode;
     if (mode == link_mode) return;
     if (link_mode) {
         (void)HAL_ETH_Stop(&eth);

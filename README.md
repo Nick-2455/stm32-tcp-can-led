@@ -9,6 +9,7 @@ From the repository root:
 ```sh
 make test                # Host C compiler and Python 3; no sockets or boards
 make cache-test          # Run just the startup cache policy tests
+make link-test           # Real driver link poll with host HAL/MDIO stubs
 make -j6 firmware        # Build both images and validate both linker maps
 make -C placa-cliente    # Build just the client
 make -C placa-servidor   # Build just the server
@@ -20,7 +21,9 @@ Firmware produces `<board>/build/<board>.{elf,hex,bin,map}`. It requires GNU Arm
 
 Independent offline verification **passed** on the isolated firmware snapshot `a3bbe91`: both ARM firmware builds, both SRAM1 map checks, and three extra TCP probes (`retry-fin`, `blocked-expiry`, and `wrap-invalid`). `make test` now runs those probes alongside the original ten TCP host scenarios and LAN8742A PHY tests. The firmware builds report legacy HAL unused-parameter warnings and newlib `nosys` warnings for unimplemented file I/O system calls; they are not warning-free. Historical test-first RED evidence for the original TCP baseline is unavailable.
 
-The host tests use raw TCP API fakes, not the real lwIP stack. In particular, the mocked `tcp_close()` branches returning `ERR_MEM` exercise defensive handling only; the vendored `tcp.c` defers the close when sending FIN returns `ERR_MEM` and returns `ERR_OK` to the caller. These checks are not real-stack integration or physical-board proof. The baseline client faulted during startup cache maintenance on one Rev A board. The startup cache tests use a fake `SCB->CCR` and fake CMSIS routines to verify which routines are called and in what order; they cannot reproduce the Cortex-M7 fault or prove the correction on hardware. Reflash and [hardware checks](docs/classroom-tests.md) for the corrected images are pending. CAN and the external LED remain deferred.
+The host tests use raw TCP API fakes, not the real lwIP stack. In particular, the mocked `tcp_close()` branches returning `ERR_MEM` exercise defensive handling only; the vendored `tcp.c` defers the close when sending FIN returns `ERR_MEM` and returns `ERR_OK` to the caller. These checks are not real-stack integration or physical-board proof. The baseline client faulted during startup cache maintenance on one Rev A board. The startup cache tests use a fake `SCB->CCR` and fake CMSIS routines to verify which routines are called and in what order; they cannot reproduce the Cortex-M7 fault or prove the correction on hardware. The startup correction was subsequently flashed and physically checked: ticks advanced on both boards with caches off and no HardFault. However, the actual TCP/button exchange still timed out; no physical TCP success has been established. CAN and the external LED remain deferred.
+
+The current offline correction distinguishes an unreadable PHY status from a confirmed link loss. An MDIO read error no longer calls `HAL_ETH_Stop()` or clears the interface flags; a successful read showing link loss still stops the MAC. `make link-test` compiles the production driver poll with real lwIP declarations and test-only HAL/MDIO stubs; it does not run the real MAC, DMA or lwIP stack. This corrects a reproduced software defect, **not a confirmed root cause of the physical timeout**. The previously failed TX-only DSB experiment remains explicitly unvalidated. Fresh ARM builds and both SRAM1 map checks passed for the current correction. [Two-board checks](docs/classroom-tests.md), including capture of payload bytes before DMA ownership is returned, remain pending. The independent all-mode error/recovery probe is preserved in `tests/link_extra.c` and runs with `make link-test`.
 
 ## Ethernet
 

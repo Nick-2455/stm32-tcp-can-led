@@ -13,6 +13,12 @@ Offline tests and builds do not verify hardware. Bring two STM32F769I-DISCO boar
 | Peer absent | Use an isolated switch with client link up but no server endpoint | Attempt fails or reports `CLIENT_TIMEOUT` within the connect budget |
 | Recovery | Restore the agreed connection and repeat after link negotiation | A fresh press connects and receives a matching reply without a reset |
 
+## Current checkpoint
+
+The cache startup correction has passed physical tick/cache/fault-register checks on both boards, but the last button exchange still ended in `CLIENT_TIMEOUT` with `server_accepted == 0`. The PHY read-error correction passed fresh builds of both ARM images and both SRAM1 maps, but has not been tested on boards. A failed MDIO read now preserves the current link state rather than treating an unreadable status as a confirmed cable loss; `make link-test` verifies this with host peripheral stubs, not hardware.
+
+For the remaining timeout, capture the six application bytes in the lwIP pbuf and copied TX buffer **before TX OWN**, then the corresponding RX frame **before RX OWN is returned**. Record IP/TCP lengths/checksums, descriptor lengths/status and DMAOMR.ST at the same time. This avoids inferring wire corruption from an RX buffer already available for DMA reuse. If TX stops again, identify the DMAOMR writer/call path; do not assume PHY errors, automatic padding, barriers or periodic poll-demand are the established cause. The prior DSB-only and poll-demand experiments both failed to establish TCP.
+
 The baseline client entered HardFault in the legacy D-cache disable routine before the first tick. Host cache tests check the software policy only; they do not execute the Cortex-M7 maintenance instructions and cannot rule out a repeat of that fault. If startup fails, record the tick, cache bits and fault status registers before calling any TCP test a pass.
 
 Record image/commit, board roles, direct or switch wiring, debug values observed, and any failed or untested stages. CAN transmission and physical LED state require independent future tests and must not be inferred from TCP `ACCEPTED`.

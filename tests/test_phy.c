@@ -27,8 +27,8 @@ int main(void)
     for (unsigned mode = 0; mode < 4; ++mode) {
         reads = 0;
         scsr = (mode & 1U ? 0x4U : 0U) | (mode & 2U ? 0x10U : 0U);
-        unsigned expected = LAN8742_MODE_READY | (mode & 1U ? LAN8742_MODE_10M : 0U) |
-                            (mode & 2U ? LAN8742_MODE_FULL : 0U);
+        int expected = LAN8742_MODE_READY | (mode & 1U ? LAN8742_MODE_10M : 0U) |
+                       (mode & 2U ? LAN8742_MODE_FULL : 0U);
         assert(lan8742_link_mode(read_register) == expected && reads == 3);
     }
     for (unsigned status = 0; status < 2; ++status) {
@@ -39,7 +39,7 @@ int main(void)
     bsr = 0x24U;
     for (fail_at = 1; fail_at <= 3; ++fail_at) {
         reads = 0;
-        assert(lan8742_link_mode(read_register) == 0U && reads == fail_at);
+        assert(lan8742_link_mode(read_register) == LAN8742_MODE_UNREADABLE && reads == fail_at);
     }
     puts("PASS LAN8742A modes, negotiation, BSR latch and MDIO errors");
     return 0;

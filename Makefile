@@ -1,7 +1,7 @@
 HOST_CC ?= cc
 LWIP := vendor/Middlewares/Third_Party/LwIP
 APP := placa-cliente/app.c placa-servidor/app.c
-.PHONY: all test focused cache-test link-test firmware client server
+.PHONY: all test focused cache-test link-test wire-test firmware client server
 all: test firmware
 
 tests/build/test_tcp: tests/test_tcp.c $(APP) $(wildcard common/*.h) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
@@ -42,7 +42,17 @@ link-test: tests/build/test_link tests/build/link_extra
 	./tests/build/test_link
 	./tests/build/link_extra
 
-test: focused cache-test link-test tests/build/test_phy tests/build/independent tests/build/cache_repeat
+LWIP_HOST_SRC := $(sort $(wildcard $(LWIP)/src/core/*.c $(LWIP)/src/core/ipv4/*.c $(LWIP)/src/netif/*.c))
+
+tests/build/test_lwip_wire: tests/wire/test_lwip_wire.c tests/wire/lwipopts.h $(APP) common/ethernetif.c tests/link_stubs/stm32f7xx_hal.h $(wildcard common/*.h) $(LWIP_HOST_SRC) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
+	mkdir -p "$(@D)"
+	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror '-D__DSB()=((void)0)' -Itests/wire -Itests/link_stubs -Icommon -I"$(LWIP)/src/include" -I"$(LWIP)/system" tests/wire/test_lwip_wire.c $(APP) $(LWIP_HOST_SRC) -o "$@"
+
+wire-test: tests/build/test_lwip_wire
+	./tests/build/test_lwip_wire client
+	./tests/build/test_lwip_wire server
+
+test: focused cache-test link-test wire-test tests/build/test_phy tests/build/independent tests/build/cache_repeat
 	./tests/build/cache_repeat
 	./tests/build/test_phy
 	./tests/build/independent retry-fin

@@ -2,8 +2,9 @@
 
 Dos STM32F769I-DISCO intercambian una petición y una respuesta correlada por Ethernet/TCP. Al
 pulsar el botón azul USER (PA0) del cliente, el servidor valida la petición, responde `ACCEPTED` o
-`BAD_REQUEST` y hace destellar su LD1 rojo. **`ACCEPTED` solo significa que la petición era
-válida.** La etapa CAN hacia el nodo LM3S2110 está pendiente (`docs/entrega.md`, sección 5).
+`BAD_REQUEST`, hace destellar su LD1 rojo y encola por CAN1 una orden para alternar el LED del
+nodo LM3S2110 (ID `0x700`). **`ACCEPTED` solo significa que la petición era válida**: CAN no retrasa
+ni cambia la respuesta TCP, y el LM3S2110 no es necesario para TCP (`docs/entrega.md`, sección 5).
 
 ## Estructura
 
@@ -12,7 +13,8 @@ STM32CubeMX 6.18.1 para el paquete **STM32Cube FW_F7 V1.17.4**:
 
 ```text
 placa-cliente/ y placa-servidor/
-├── placa-*.ioc                  configuración CubeMX (RCC HSE, ETH RMII, LWIP, USART1, I2C4, MPU)
+├── placa-*.ioc                  configuración CubeMX (RCC HSE, ETH RMII, LWIP, USART1, I2C4, MPU;
+│                                CAN1 solo en el servidor)
 ├── .project, .cproject          proyecto STM32CubeIDE (Debug y Release)
 ├── STM32F769NIHX_FLASH.ld       linker (ver «Desviaciones»)
 ├── Core/Inc, Core/Src           main.c, stm32f7xx_it.c, stm32f7xx_hal_msp.c, app_*.c
@@ -22,7 +24,8 @@ placa-cliente/ y placa-servidor/
 ```
 
 El código propio está dentro de los bloques `/* USER CODE BEGIN … */` o en módulos propios:
-`Core/Src/app_cliente.c` / `app_servidor.c` y `Core/Inc/app.h` / `app_tcp.h`. Las dos cabeceras y
+`Core/Src/app_cliente.c` / `app_servidor.c`, `Core/Inc/app.h` / `app_tcp.h` y, en el servidor,
+`Core/Inc/can_led.h`. Las dos cabeceras y
 `lwipopts.h` deben ser idénticas en ambos proyectos; `make test` lo comprueba.
 
 ## Compilar y probar
@@ -43,9 +46,12 @@ make firmware   # Compila ambas placas (tools/cubeide.mk) y comprueba el mapa de
 
 - Ambos proyectos compilan **sin errores ni avisos** en STM32CubeIDE (importación y *build*
   *headless*, Debug y Release) y con `make firmware`. El mapa de memoria pasa `tests/check_map.py`.
-- `make test` pasa: los 10 escenarios TCP y las 3 pruebas independientes de la base anterior (ahora
-  contra las máquinas de estados nuevas), y la prueba con lwIP 2.1.2 real para cliente y servidor
+- `make test` pasa: los 11 escenarios TCP (incluida la cola CAN: buzón concreto, fallo sin cambiar
+  estado, plazo de 100 ms y desbordamiento de cola) y las 3 pruebas independientes de la base anterior,
+  ahora contra las máquinas de estados nuevas; y la prueba con lwIP 2.1.2 real para cliente y servidor
   (ARP, *handshake*, checksums y rechazo de una carga útil a ceros con checksum viejo).
+- En la base anterior, el CAN se probó en placa: 8 pulsaciones → 8 tramas con ACK, 0 fallos, con
+  BS1 13 / BS2 4. Aquí se usan los segmentos del curso (BS1 15 / BS2 2), aún sin probar en placa.
 - **Sin probar en placa.** El driver ETH cambió (HAL 1.17); el `TIMEOUT` del issue #1 se observó
   con el driver anterior y hay que repetir la prueba (`docs/depuracion.md`).
 - Los `.ioc` están escritos a mano con el formato de los `.ioc` reales de la asignatura, porque en
@@ -63,9 +69,12 @@ sobrescribir. Después de regenerar, revisa con `git diff`:
    `static uint8_t MACAddr[6]`, `TxConfig.ChecksumCtrl = ETH_CHECKSUM_DISABLE` y la comprobación
    de `LAN8742_Init()`.
 2. `LWIP/Target/lwipopts.h`: `CHECKSUM_BY_HARDWARE 0` y los valores del curso.
-3. `STM32F769NIHX_FLASH.ld`: CubeMX no lo sobrescribe si ya existe; si se regenerara, vuelve a
+3. Servidor, `MX_CAN1_Init()`: Prescaler 12, `CAN_BS1_15TQ`, `CAN_BS2_2TQ`, `CAN_SJW_1TQ`,
+   `AutoBusOff = ENABLE` y `AutoRetransmission = ENABLE` (el `.ioc` no fija esta última; CubeMX la
+   pone en `DISABLE` por defecto).
+4. `STM32F769NIHX_FLASH.ld`: CubeMX no lo sobrescribe si ya existe; si se regenerara, vuelve a
    poner las regiones `RAM`/`ETH_DESC` y las secciones `.RxDecripSection`/`.TxDecripSection`.
-4. Después, `make test` y `make firmware`.
+5. Después, `make test` y `make firmware`.
 
 ## Desviaciones respecto a las reglas del curso
 
@@ -80,6 +89,7 @@ sobrescribir. Después de regenerar, revisa con `git diff`:
 | Rev A | Reinicio RMII del ejemplo oficial de ST para esta placa (`docs/depuracion.md`). |
 | BSP | Solo se copian `stm32f769i_discovery.c/.h`. LCD, SDRAM, TS y fuentes no se usan; por tanto no aplica comentar `nt35510.h`/`adv7533.h`. |
 | `tcp_arg()` | No se usa: no está en la lista de funciones del curso. |
+| CAN fuera de la lista del curso | `HAL_CAN_AbortTxRequest()` cancela una trama que no termina en 100 ms, y la lectura/escritura de `CAN1->TSR` (CMSIS) comprueba `RQCP`/`TXOK` del buzón. `HAL_RCC_GetPCLK1Freq()` verifica los 54 MHz al arrancar. Vienen del código CAN ya probado en placa. |
 
 ## Ethernet
 

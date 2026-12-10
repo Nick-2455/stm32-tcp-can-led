@@ -9,6 +9,7 @@
 #include "lwip/etharp.h"
 #include "netif/ethernet.h"
 #include "app.h"
+#include "can_led.h"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 #define MAX_FRAME 1522U
@@ -25,6 +26,11 @@ static const uint8_t request_bytes[6] = {0x54, 1, 0, 0, 0, 0x11};
 
 u32_t sys_now(void) { return tick; }
 void board_led_set(bool on) { (void)on; }
+bool board_can_submit(uint8_t value, uint32_t *mailbox)
+{ (void)value; (void)mailbox; return false; }
+uint32_t board_can_tsr(void) { return 0; }
+void board_can_finish(uint32_t mailbox, bool abort_requested)
+{ (void)mailbox; (void)abort_requested; }
 
 static err_t wire_output(struct netif *n, struct pbuf *p)
 {

@@ -11,9 +11,23 @@ a admitir conexiones cuando se recupera.
 LD1 (PJ13, `LED1` del BSP) arranca apagado. Cada petición válida lo enciende 200 ms sin bloquear; otra
 petición válida reinicia el plazo. `BAD_REQUEST` no lo enciende ni prolonga el destello.
 
-Por UART1 (115200 8N1) se imprimen el arranque, los cambios de enlace y los contadores
-`server_accepted` / `server_rejected`, que cuentan tramas completas válidas e inválidas. No confirman
-la transmisión de la respuesta ni una acción en el nodo CAN, que queda pendiente.
+## LED remoto por CAN1
+
+Cada petición aceptada encola un cambio del LED del LM3S2110 (una trama en curso y hasta cuatro
+pendientes). CAN1 usa PB8 (RX) y PB9 (TX), AF9, a 250 kbit/s (APB1 54 MHz, prescaler 12, BS1 15,
+BS2 2, SJW 1). Las tramas son de datos estándar, ID `0x700`, DLC 1, con `01` (encender) o `00`
+(apagar). El estado ordenado empieza apagado y solo cambia cuando el buzón usado informa a la vez de
+fin de transmisión y ACK del bus (`RQCP` + `TXOK`); eso no prueba que el LM3S2110 cambiara su LED.
+Una trama que no termina en 100 ms se cancela. La respuesta TCP sigue siendo `0x81` aunque CAN no
+esté disponible o la cola esté llena. Si CAN deja de responder, ver `docs/entrega.md`, sección 5.
+
+## Diagnóstico
+
+Por UART1 (115200 8N1) se imprimen el arranque (incluido si CAN1 quedó listo), los cambios de enlace,
+los contadores `server_accepted` / `server_rejected` y los de CAN (`ok`, `fallidas`, `descartadas` y
+el último estado ordenado). Por SWD se pueden leer además `can_ready`, `can_pclk_hz`,
+`server_can_queued`, `server_can_ok`, `server_can_failed`, `server_can_dropped` y `server_can_led_on`.
+Los contadores TCP cuentan tramas completas válidas e inválidas; no confirman que la respuesta llegara.
 
 Se puede probar sola desde un PC con Hercules (*TCP Client* a `192.168.77.2:5000`): ver
 `docs/classroom-tests.md`.

@@ -4,10 +4,10 @@ LWIP := placa-cliente/Middlewares/Third_Party/LwIP
 APP := placa-cliente/Core/Src/app_cliente.c placa-servidor/Core/Src/app_servidor.c
 SHARED_HEADERS := Core/Inc/app.h Core/Inc/app_tcp.h LWIP/Target/lwipopts.h
 HOST_FLAGS := -std=c11 -Wall -Wextra -Werror -DLWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS \
-              -Iplaca-cliente/Core/Inc -Iplaca-cliente/LWIP/Target \
+              -Iplaca-cliente/Core/Inc -Iplaca-servidor/Core/Inc -Iplaca-cliente/LWIP/Target \
               -I$(LWIP)/src/include -I$(LWIP)/system
 LWIP_HOST_SRC := $(sort $(wildcard $(LWIP)/src/core/*.c $(LWIP)/src/core/ipv4/*.c) $(LWIP)/src/netif/ethernet.c)
-DEPS := $(APP) $(addprefix placa-cliente/,$(SHARED_HEADERS))
+DEPS := $(APP) $(addprefix placa-cliente/,$(SHARED_HEADERS)) placa-servidor/Core/Inc/can_led.h
 
 .PHONY: all test shared focused independent wire-test firmware $(BOARDS)
 all: test firmware

@@ -2,16 +2,20 @@
   ******************************************************************************
   * @file    app_servidor.c
   * @brief   Servidor TCP (LwIP Raw API) en el puerto 5000: valida cada trama
-  *          de 6 bytes, responde ACCEPTED/BAD_REQUEST y hace destellar LD1.
+  *          de 6 bytes, responde ACCEPTED/BAD_REQUEST, hace destellar LD1 y
+ *          alterna por CAN1 el LED del LM3S2110 en cada petición aceptada.
   ******************************************************************************
   */
 #include <string.h>
 #include "app.h"
 #include "app_tcp.h"
+#include "can_led.h"
 #include "lwip/sys.h"
 
 volatile uint32_t server_accepted, server_rejected;
 volatile serverState_t server_state = st_SRV_NO_LISTENER;
+volatile uint32_t server_can_queued, server_can_ok, server_can_failed;
+volatile uint32_t server_can_dropped, server_can_led_on;
 
 static serverState_t fcn_SRV_NO_LISTENER(void);
 static serverState_t fcn_SRV_LISTENING(void);
@@ -26,6 +30,43 @@ static u16_t offset;
 static uint32_t now, activity, listen_attempt, led_since;
 static bool link_up, attempted, peer_closed, output_pending, led_active;
 static uint8_t frame[APP_FRAME_SIZE], filled;
+static uint32_t can_pending, can_mailbox, can_started;
+static uint8_t can_value;
+static bool can_in_flight;
+
+/* One frame in flight; it counts as sent only with this mailbox's RQCP and TXOK. */
+static void update_can(uint32_t time)
+{
+  if (can_in_flight) {
+    uint32_t tsr = board_can_tsr();
+    if (tsr & can_tx_rqcp_mask(can_mailbox)) {
+      board_can_finish(can_mailbox, false);
+      if (can_tx_completion_ok(can_mailbox, tsr)) {
+        server_can_led_on = can_value;
+        ++server_can_ok;
+      } else {
+        ++server_can_failed;
+      }
+    } else if (time - can_started >= CAN_LED_TX_TIMEOUT_MS) {
+      board_can_finish(can_mailbox, true);
+      ++server_can_failed;
+    } else {
+      return;
+    }
+    can_in_flight = false;
+  }
+  if (can_pending) {
+    --can_pending;
+    can_value = server_can_led_on ? CAN_LED_OFF : CAN_LED_ON;
+    if (board_can_submit(can_value, &can_mailbox)) {
+      can_started = time;
+      can_in_flight = true;
+      ++server_can_queued;
+    } else {
+      ++server_can_failed;
+    }
+  }
+}
 
 static void release(void)
 {
@@ -110,6 +151,8 @@ static void read_frame(struct tcp_pcb *pcb)
       led_since = sys_now();
       led_active = true;
       board_led_set(true);
+      if (can_pending < CAN_LED_QUEUE_MAX) ++can_pending;
+      else ++server_can_dropped;
     } else {
       frame[0] = APP_MAGIC;
       frame[1] = APP_BAD_REQUEST;
@@ -221,4 +264,6 @@ void server_update(bool link)
     board_led_set(false);
   }
   Run_StateMachine();
+  /* Submit new work in this update, and advance old work even without TCP. */
+  update_can(sys_now());
 }

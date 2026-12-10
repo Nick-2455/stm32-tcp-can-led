@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include "stm32f769i_discovery.h"
 #include "app.h"
+#include "can_led.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,19 +44,22 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+CAN_HandleTypeDef hcan1;
 
 I2C_HandleTypeDef hi2c4;
 
 UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
-
+/* SWD diagnostics: a CAN start failure does not stop the TCP server. */
+volatile uint32_t can_pclk_hz, can_ready;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MPU_Config(void);
 static void MX_GPIO_Init(void);
+static void MX_CAN1_Init(void);
 static void MX_I2C4_Init(void);
 static void MX_USART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
@@ -64,6 +68,30 @@ static void report_changes(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+bool board_can_submit(uint8_t value, uint32_t *mailbox)
+{
+  if (!can_ready || HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) == 0U) return false;
+  CAN_TxHeaderTypeDef TxCAN = {
+    .StdId = CAN_LED_ID, .IDE = CAN_ID_STD, .RTR = CAN_RTR_DATA,
+    .DLC = CAN_LED_DLC, .TransmitGlobalTime = DISABLE,
+  };
+  uint8_t BufferTxCAN[8] = {value}; /* HAL reads the full data register width. */
+  /* RQCP is write-one-to-clear, and clearing it also clears TXOK. */
+  CAN1->TSR = CAN_TSR_RQCP0 | CAN_TSR_RQCP1 | CAN_TSR_RQCP2;
+  return HAL_CAN_AddTxMessage(&hcan1, &TxCAN, BufferTxCAN, mailbox) == HAL_OK;
+}
+
+uint32_t board_can_tsr(void)
+{
+  return CAN1->TSR;
+}
+
+void board_can_finish(uint32_t mailbox, bool abort_requested)
+{
+  if (abort_requested) (void)HAL_CAN_AbortTxRequest(&hcan1, mailbox);
+  CAN1->TSR = can_tx_rqcp_mask(mailbox);
+}
+
 void board_led_set(bool on)
 {
   if (on) BSP_LED_On(LED1);
@@ -73,7 +101,7 @@ void board_led_set(bool on)
 static void report_changes(void)
 {
   static bool last_link;
-  static uint32_t last_accepted, last_rejected;
+  static uint32_t last_accepted, last_rejected, last_can_ok, last_can_failed;
   bool link = netif_is_link_up(&gnetif);
   if (link != last_link) {
     last_link = link;
@@ -85,6 +113,14 @@ static void report_changes(void)
     last_rejected = rejected;
     printf("Servidor: ACCEPTED=%lu BAD_REQUEST=%lu\r\n",
            (unsigned long)accepted, (unsigned long)rejected);
+  }
+  uint32_t can_ok = server_can_ok, can_failed = server_can_failed;
+  if (can_ok != last_can_ok || can_failed != last_can_failed) {
+    last_can_ok = can_ok;
+    last_can_failed = can_failed;
+    printf("CAN 0x700: ok=%lu fallidas=%lu descartadas=%lu LED=%s\r\n",
+           (unsigned long)can_ok, (unsigned long)can_failed,
+           (unsigned long)server_can_dropped, server_can_led_on ? "ON" : "OFF");
   }
 }
 /* USER CODE END 0 */
@@ -121,6 +157,7 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_CAN1_Init();
   MX_I2C4_Init();
   MX_USART1_UART_Init();
   MX_LWIP_Init();
@@ -128,8 +165,12 @@ int main(void)
   setvbuf(stdout, NULL, _IONBF, 0);
   BSP_LED_Init(LED1);
   BSP_LED_Off(LED1);
+  can_pclk_hz = HAL_RCC_GetPCLK1Freq();
+  can_ready = can_pclk_hz == CAN_PCLK_HZ && HAL_CAN_Start(&hcan1) == HAL_OK;
   printf("\r\nplaca-servidor 192.168.77.2:%u (REV_ID 0x%04lX)\r\n",
          APP_PORT, (unsigned long)HAL_GetREVID());
+  printf("CAN1 250 kbit/s: %s (PCLK1 %lu Hz)\r\n", can_ready ? "listo" : "NO disponible",
+         (unsigned long)can_pclk_hz);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -197,6 +238,43 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief CAN1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_CAN1_Init(void)
+{
+
+  /* USER CODE BEGIN CAN1_Init 0 */
+
+  /* USER CODE END CAN1_Init 0 */
+
+  /* USER CODE BEGIN CAN1_Init 1 */
+
+  /* USER CODE END CAN1_Init 1 */
+  hcan1.Instance = CAN1;
+  hcan1.Init.Prescaler = 12;
+  hcan1.Init.Mode = CAN_MODE_NORMAL;
+  hcan1.Init.SyncJumpWidth = CAN_SJW_1TQ;
+  hcan1.Init.TimeSeg1 = CAN_BS1_15TQ;
+  hcan1.Init.TimeSeg2 = CAN_BS2_2TQ;
+  hcan1.Init.TimeTriggeredMode = DISABLE;
+  hcan1.Init.AutoBusOff = ENABLE;
+  hcan1.Init.AutoWakeUp = DISABLE;
+  hcan1.Init.AutoRetransmission = ENABLE;
+  hcan1.Init.ReceiveFifoLocked = DISABLE;
+  hcan1.Init.TransmitFifoPriority = DISABLE;
+  if (HAL_CAN_Init(&hcan1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN CAN1_Init 2 */
+
+  /* USER CODE END CAN1_Init 2 */
+
 }
 
 /**

@@ -2,6 +2,7 @@
 #define TCP_BOARD_HAL_CONF_H
 
 #define HAL_MODULE_ENABLED
+#define HAL_CAN_MODULE_ENABLED
 #define HAL_ETH_MODULE_ENABLED
 #define HAL_GPIO_MODULE_ENABLED
 #define HAL_RCC_MODULE_ENABLED
@@ -49,6 +50,7 @@
 #include "stm32f7xx_hal_dma.h"
 #include "stm32f7xx_hal_cortex.h"
 #include "stm32f7xx_hal_eth.h"
+#include "stm32f7xx_hal_can.h"
 #include "stm32f7xx_hal_flash.h"
 #include "stm32f7xx_hal_pwr.h"
 #endif

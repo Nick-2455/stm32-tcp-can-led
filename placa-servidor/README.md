@@ -1,7 +1,9 @@
-# Server board
+# Placa servidor
 
-Build the STM32F769I-DISCO server with `make -C placa-servidor` from the repository root. The debugger image is `placa-servidor/build/placa-servidor.elf`.
+Compila el firmware para la STM32F769I-DISCO con `make -C placa-servidor` desde la raíz del repositorio. La imagen para el depurador es `placa-servidor/build/placa-servidor.elf`.
 
-The server listens on TCP port 5000 when Ethernet is up and handles one active connection at a time. It replies to each complete six-byte frame, buffering at most one received pbuf chain and one application frame. An inactive connection is dropped after 5 s without accepted TCP data; link loss discards the active session. The listener remains available after link recovery.
+El servidor escucha en el puerto TCP 5000 cuando hay enlace Ethernet y atiende una conexión a la vez. Responde a cada trama completa de seis bytes y guarda como máximo una cadena de pbuf recibida y una trama de aplicación. Cierra la conexión tras 5 s sin recibir datos TCP o si se pierde el enlace. El servidor vuelve a admitir conexiones cuando se recupera el enlace.
 
-Inspect `server_accepted` and `server_rejected` over SWD. They count complete validated or invalid requests respectively, not successful transmission or external execution. `board_fault` reports boot/init errors (1 HAL, 2 clocks, 3 Ethernet). CAN and any external LED acknowledgment remain separate work.
+El LED rojo LD1 (PJ13, activo en alto) arranca apagado. Cada petición válida (`ACCEPTED`) lo enciende durante 200 ms sin bloquear el servidor. Si llega otra petición válida antes de que se apague, el plazo vuelve a contar desde esa aceptación. Una petición inválida (`BAD_REQUEST`) no lo enciende ni prolonga el destello.
+
+Consulta por SWD `server_accepted` y `server_rejected`: cuentan peticiones completas válidas e inválidas, respectivamente. No confirman la transmisión de la respuesta ni una acción en el nodo CAN. `board_fault` indica errores de arranque (1 HAL, 2 reloj, 3 Ethernet). La etapa CAN y el LED remoto quedan pendientes.

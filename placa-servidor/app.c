@@ -2,6 +2,9 @@
 #include "../common/app.h"
 #include "../common/app_tcp.h"
 #include "lwip/sys.h"
+#include "led.h"
+
+#define LED_PULSE_MS 200U
 
 volatile uint32_t server_accepted, server_rejected;
 
@@ -12,6 +15,8 @@ static u16_t offset;
 static uint32_t activity, listen_attempt;
 static bool listening, attempted, peer_closed, output_pending;
 static uint8_t frame[APP_FRAME_SIZE], filled;
+static uint32_t led_since;
+static bool led_active;
 
 static void release(void)
 {
@@ -108,6 +113,9 @@ static void read_frame(struct tcp_pcb *pcb)
         if (frame[0] == APP_MAGIC && frame[1] == APP_REQUEST) {
             frame[1] = APP_ACCEPTED;
             ++server_accepted;
+            led_since = sys_now();
+            led_active = true;
+            board_led_set(true);
         } else {
             frame[0] = APP_MAGIC;
             frame[1] = APP_BAD_REQUEST;
@@ -150,6 +158,10 @@ static err_t service(struct tcp_pcb *pcb)
 void server_update(bool link)
 {
     uint32_t now = sys_now();
+    if (led_active && now - led_since >= LED_PULSE_MS) {
+        led_active = false;
+        board_led_set(false);
+    }
     if (link) listen(now);
     struct tcp_pcb *pcb = connection;
     if (!pcb) return;

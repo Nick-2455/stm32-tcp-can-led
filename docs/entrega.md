@@ -3,7 +3,7 @@
 Documento para explicar el proyecto y repartir trabajo. Cada sección distingue
 **Implementado**, **Pendiente** y **Propuesta** (diseño aún no acordado).
 
-Estado al 2026-12-10, rama `feat/tcp-client-server`, commit de firmware `e192f97`.
+Base de comunicación TCP: rama `feat/tcp-client-server`, commit `e192f97` (2026-12-10). El destello local de LD1 se añadió en `feat/server-led`.
 
 ## 1. Arquitectura
 
@@ -17,6 +17,7 @@ flowchart LR
     S -- "respuesta 6 B" --> C
     R -. "TCP :5000 (pendiente)" .-> S
     subgraph S["Placa servidor · STM32F769I-DISCO<br/>192.168.77.2"]
+        LD1["LD1 rojo · destello de 200 ms al aceptar"]
     end
     S -. "CAN1 250 kbit/s · ID 0x700 (pendiente)" .-> N["Nodo LM3S2110<br/>LED remoto"]
 ```
@@ -26,6 +27,7 @@ Versión visual en español: `design/stm32-tcp-flow/01-flow.html` (fuera de este
 | Etapa | Estado |
 | --- | --- |
 | Botón → cliente → TCP → servidor valida → respuesta | **Implementado.** Pasa todas las pruebas offline, incluida la pila lwIP real (`make test`). En hardware el servidor recibe y acepta la petición, pero el cliente termina en `TIMEOUT` (issue #1). |
+| Servidor → LD1 rojo local | **Implementado.** Cada petición válida activa un destello de 200 ms. Verificado en pruebas offline; falta probarlo en la placa. |
 | Segundo cliente (Richie) | **Pendiente.** Contrato propuesto en `docs/cliente-adicional.md`. |
 | Servidor → CAN → LED en LM3S2110 | **Pendiente.** Diseño propuesto en la sección 5. |
 
@@ -43,6 +45,7 @@ Ejemplo: petición `54 01 00 00 00 11` → respuesta `54 81 00 00 00 11`.
 
 Reglas del servidor (`placa-servidor/app.c`):
 - Valida solo los bytes 0–1. Si son válidos, cambia el byte 1 a `0x81`; si no, responde `54 82` en los bytes 0–1. En ambos casos devuelve los bytes 2–5 tal como llegaron.
+- Al aceptar una petición, enciende su LD1 rojo durante 200 ms sin bloquear. Otra aceptación reinicia ese plazo; `BAD_REQUEST` no enciende el LED ni prolonga el destello.
 - Atiende **una conexión a la vez**: si llega otra mientras hay una abierta, la rechaza (`ERR_MEM`).
 - Cierra una conexión inactiva a los 5000 ms y lleva los contadores `server_accepted` y `server_rejected`.
 
@@ -52,7 +55,7 @@ Reglas del cliente (`placa-cliente/app.c`):
 - Comprueba magic, tipo y que la secuencia de la respuesta coincida con la enviada.
 - Resultados: `IDLE 0`, `CONNECTING 1`, `WAITING 2`, `ACCEPTED 3`, `REJECTED 4`, `PROTOCOL_ERROR 5`, `NO_LINK 6`, `TIMEOUT 7`, `TCP_ERROR 8`.
 
-**Significado de `0x81`:** la petición tenía el formato correcto. **No** significa que algo se haya ejecutado; ver la sección 5.
+**Significado de `0x81`:** la petición tenía el formato correcto. El servidor inicia el destello local al validarla; `0x81` no confirma el estado físico de LD1 ni la ejecución en el nodo CAN (sección 5).
 
 ## 3. Conexiones
 
@@ -62,6 +65,7 @@ Reglas del cliente (`placa-cliente/app.c`):
 | Direcciones | cliente `192.168.77.1`, MAC `02:00:00:00:77:01` · servidor `192.168.77.2`, MAC `02:00:00:00:77:02` |
 | PHY | LAN8742A en RMII (PA1/PA2/PA7, PC1/PC4/PC5, PG11/PG13/PG14, AF11) |
 | Botón | PA0, botón azul USER del cliente, activo en alto |
+| LED local del servidor | LD1 rojo, PJ13, activo en alto (UM2033) |
 | Programación | ST-LINK por USB de cada placa (`STM32_Programmer_CLI`, ver `docs/classroom-tests.md`) |
 | CAN (pendiente) | servidor CAN1: PB8 RX / PB9 TX (AF9) → transceptor del shield → bus con terminación → LM3S2110 |
 
@@ -69,7 +73,7 @@ Reglas del cliente (`placa-cliente/app.c`):
 
 **Cliente.** Detecta la pulsación, abre la conexión TCP, envía la petición, espera la respuesta y guarda el resultado. No tiene LEDs propios.
 
-**Servidor.** Escucha en el puerto 5000, valida la trama, responde y lleva contadores.
+**Servidor.** Escucha en el puerto 5000, valida la trama, responde y lleva contadores. LD1 arranca apagado y destella al aceptar una petición.
 
 **Común a ambas.** Firmware bare-metal con lwIP 2.0.3 en modo raw API (`NO_SYS`). Memoria en SRAM1 (`0x20020000`, 368 KB) para que el DMA de Ethernet pueda acceder a ella. Cachés desactivadas. Consulta periódica del enlace del PHY.
 

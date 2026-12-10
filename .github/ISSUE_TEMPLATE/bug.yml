@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a reproducible firmware or hardware failure with its investigation history.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Hardware, firmware revision, topology, and scope.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Exact steps and relevant build or diagnostic commands.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and evidence
+      description: Observed results, logs, register snapshots, and limitations.
+    validations:
+      required: true
+  - type: textarea
+    id: history
+    attributes:
+      label: Investigation history
+      description: Previous fixes, unsuccessful experiments, and what each test proves.
+    validations:
+      required: true
+  - type: textarea
+    id: next_steps
+    attributes:
+      label: Next steps and completion criteria
+      description: Unresolved hypotheses, discriminating checks, and acceptance criteria.
+    validations:
+      required: true

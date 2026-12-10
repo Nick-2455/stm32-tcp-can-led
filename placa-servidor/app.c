@@ -3,10 +3,13 @@
 #include "../common/app_tcp.h"
 #include "lwip/sys.h"
 #include "led.h"
+#include "can_led.h"
 
 #define LED_PULSE_MS 200U
 
 volatile uint32_t server_accepted, server_rejected;
+volatile uint32_t server_can_queued, server_can_ok, server_can_failed;
+volatile uint32_t server_can_dropped, server_can_led_on;
 
 /* One connection, one retained pbuf chain and one frame being parsed or sent. */
 static struct tcp_pcb *connection;
@@ -17,6 +20,43 @@ static bool listening, attempted, peer_closed, output_pending;
 static uint8_t frame[APP_FRAME_SIZE], filled;
 static uint32_t led_since;
 static bool led_active;
+
+static uint32_t can_pending, can_mailbox, can_started;
+static uint8_t can_value;
+static bool can_in_flight;
+
+static void update_can(uint32_t now)
+{
+    if (can_in_flight) {
+        uint32_t tsr = board_can_tsr();
+        if (tsr & can_tx_rqcp_mask(can_mailbox)) {
+            board_can_finish(can_mailbox, false);
+            if (can_tx_completion_ok(can_mailbox, tsr)) {
+                server_can_led_on = can_value;
+                ++server_can_ok;
+            } else {
+                ++server_can_failed;
+            }
+        } else if (now - can_started >= CAN_LED_TX_TIMEOUT_MS) {
+            board_can_finish(can_mailbox, true);
+            ++server_can_failed;
+        } else {
+            return;
+        }
+        can_in_flight = false;
+    }
+    if (can_pending) {
+        --can_pending;
+        can_value = server_can_led_on ? CAN_LED_OFF : CAN_LED_ON;
+        if (board_can_submit(can_value, &can_mailbox)) {
+            can_started = now;
+            can_in_flight = true;
+            ++server_can_queued;
+        } else {
+            ++server_can_failed;
+        }
+    }
+}
 
 static void release(void)
 {
@@ -116,6 +156,8 @@ static void read_frame(struct tcp_pcb *pcb)
             led_since = sys_now();
             led_active = true;
             board_led_set(true);
+            if (can_pending < CAN_LED_QUEUE_MAX) ++can_pending;
+            else ++server_can_dropped;
         } else {
             frame[0] = APP_MAGIC;
             frame[1] = APP_BAD_REQUEST;
@@ -164,11 +206,14 @@ void server_update(bool link)
     }
     if (link) listen(now);
     struct tcp_pcb *pcb = connection;
-    if (!pcb) return;
-    if (!link || now - activity >= APP_SERVER_IDLE_MS) {
-        (void)stop(pcb);
-        return;
+    if (pcb) {
+        if (!link || now - activity >= APP_SERVER_IDLE_MS) {
+            (void)stop(pcb);
+        } else {
+            err_t error = service(pcb);
+            if (error != ERR_OK && error != ERR_MEM) (void)stop(pcb);
+        }
     }
-    err_t error = service(pcb);
-    if (error != ERR_OK && error != ERR_MEM) (void)stop(pcb);
+    /* Submit new work in this update, and advance old work even without TCP. */
+    update_can(sys_now());
 }

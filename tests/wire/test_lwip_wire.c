@@ -9,6 +9,7 @@
 #include "netif/ethernet.h"
 #include "../../common/app.h"
 #include "../../placa-servidor/led.h"
+#include "../../placa-servidor/can_led.h"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 static void *copy_driver(void *dst, const void *src, size_t size);
@@ -53,6 +54,11 @@ static void *copy_driver(void *dst, const void *src, size_t size)
 uint32_t HAL_GetTick(void) { return tick; }
 u32_t sys_now(void) { return tick; }
 void board_led_set(bool on) { (void)on; }
+bool board_can_submit(uint8_t value, uint32_t *mailbox)
+{ (void)value; (void)mailbox; return false; }
+uint32_t board_can_tsr(void) { return 0; }
+void board_can_finish(uint32_t mailbox, bool abort_requested)
+{ (void)mailbox; (void)abort_requested; }
 void HAL_GPIO_Init(int port, GPIO_InitTypeDef *pins) { (void)port; (void)pins; }
 int HAL_ETH_Init(ETH_HandleTypeDef *h) { CHECK(h->Instance == ETH); return HAL_OK; }
 int HAL_ETH_DMATxDescListInit(ETH_HandleTypeDef *h, ETH_DMADescTypeDef *d, uint8_t *b, unsigned n)

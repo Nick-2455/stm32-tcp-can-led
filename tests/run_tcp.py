@@ -3,7 +3,7 @@ import subprocess
 import sys
 
 CASES = ["exchange", "stream", "malformed", "sequence", "debounce",
-         "reconnect", "timeout", "send", "close", "lifecycle"]
+         "reconnect", "timeout", "send", "close", "lifecycle", "can"]
 failures = 0
 for name in CASES:
     result = subprocess.run([sys.argv[1], name], capture_output=True, text=True, timeout=2)

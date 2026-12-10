@@ -1,7 +1,7 @@
 HOST_CC ?= cc
 LWIP := vendor/Middlewares/Third_Party/LwIP
 APP := placa-cliente/app.c placa-servidor/app.c
-APP_HEADERS := $(wildcard common/*.h) placa-servidor/led.h
+APP_HEADERS := $(wildcard common/*.h) placa-servidor/led.h placa-servidor/can_led.h
 .PHONY: all test focused cache-test link-test wire-test firmware client server
 all: test firmware
 

@@ -5,6 +5,7 @@
 #include <string.h>
 #include "../common/app.h"
 #include "../placa-servidor/led.h"
+#include "../placa-servidor/can_led.h"
 #include "lwip/tcp.h"
 
 #define CHECK(test) do { if (!(test)) { \
@@ -23,6 +24,11 @@ static unsigned written;
 static uint8_t wire[64];
 static err_t connect_error, write_error, output_error, close_error, bind_error;
 static bool no_memory, listen_error;
+static uint32_t fake_can_tsr, fake_can_mailbox = 1U;
+static bool can_submit_error;
+static unsigned can_submits, can_finishes;
+static uint8_t can_values[16];
+static struct { uint32_t mailbox; bool aborted; } can_finished[16];
 const ip_addr_t ip_addr_any = {0};
 
 u32_t sys_now(void) { return now; }
@@ -30,6 +36,22 @@ void board_led_set(bool on)
 {
     led_on = on;
     if (on) ++led_on_writes;
+}
+bool board_can_submit(uint8_t value, uint32_t *mailbox)
+{
+    CHECK(can_submits < sizeof can_values);
+    can_values[can_submits++] = value;
+    if (can_submit_error) return false;
+    fake_can_tsr = 0;
+    *mailbox = fake_can_mailbox;
+    return true;
+}
+uint32_t board_can_tsr(void) { return fake_can_tsr; }
+void board_can_finish(uint32_t mailbox, bool abort_requested)
+{
+    CHECK(can_finishes < sizeof can_finished / sizeof *can_finished);
+    can_finished[can_finishes].mailbox = mailbox;
+    can_finished[can_finishes++].aborted = abort_requested;
 }
 struct tcp_pcb *tcp_new(void)
 {
@@ -401,13 +423,117 @@ static void lifecycle(void)
     CHECK(client_result == CLIENT_TCP_ERROR && aborts == 1);
 }
 
+static void check_can(unsigned queued, unsigned ok, unsigned failed, unsigned dropped, unsigned commanded)
+{
+    CHECK(server_can_queued == queued && server_can_ok == ok && server_can_failed == failed);
+    CHECK(server_can_dropped == dropped && server_can_led_on == commanded);
+}
+
+static void check_finish(unsigned count, uint32_t mailbox, bool aborted)
+{
+    CHECK(can_finishes == count);
+    CHECK(can_finished[count - 1].mailbox == mailbox && can_finished[count - 1].aborted == aborted);
+}
+
+static void can_request(uint8_t type, uint8_t sequence, uint8_t reply)
+{
+    uint8_t bytes[] = {0x54, type, 0, 0, 0, sequence};
+    const uint8_t expected[] = {0x54, reply, 0, 0, 0, sequence};
+    unsigned before = written, accepted = server_accepted, rejected = server_rejected;
+    unsigned write_count = writes, output_count = outputs;
+    struct pbuf req = packet(bytes, sizeof bytes, NULL);
+    CHECK(receive(&inbound, &req) == ERR_OK);
+    server_update(true);
+    CHECK(written == before + sizeof expected && !memcmp(wire + before, expected, sizeof expected));
+    CHECK(writes == write_count + 1U && outputs == output_count + 1U);
+    CHECK(server_accepted == accepted + (reply == 0x81) && server_rejected == rejected + (reply == 0x82));
+}
+
+static void can(void)
+{
+    now = UINT32_MAX - 49U;
+    accept_inbound();
+    check_can(0, 0, 0, 0, 0);
+    fake_can_mailbox = 2U;
+    can_request(0x01, 1, 0x81);
+    CHECK(can_submits == 1 && can_values[0] == 0x01 && can_finishes == 0);
+    CHECK(led_on && led_on_writes == 1);
+    check_can(1, 0, 0, 0, 0);
+
+    /* Mailbox 1 has TXOK only; mailbox 0's complete result is irrelevant. */
+    fake_can_tsr = 0x00000203U;
+    server_update(true);
+    CHECK(can_submits == 1 && can_finishes == 0);
+    check_can(1, 0, 0, 0, 0);
+    fake_can_tsr = 0x00000300U;
+    server_update(true);
+    check_finish(1, 2U, false);
+    check_can(1, 1, 0, 0, 1);
+
+    fake_can_mailbox = 4U;
+    can_request(0x01, 2, 0x81);
+    CHECK(can_submits == 2 && can_values[1] == 0x00);
+    check_can(2, 1, 0, 0, 1);
+    fake_can_tsr = 0x00010002U; /* Mailbox 2 completed without its own TXOK. */
+    server_update(true);
+    check_finish(2, 4U, false);
+    check_can(2, 1, 1, 0, 1);
+
+    can_request(0x81, 3, 0x82);
+    CHECK(can_submits == 2 && can_finishes == 2 && led_on_writes == 2);
+    check_can(2, 1, 1, 0, 1);
+
+    fake_can_mailbox = 1U;
+    can_request(0x01, 4, 0x81);
+    CHECK(can_submits == 3 && can_values[2] == 0x00); /* Retry the uncommitted value. */
+    for (uint8_t seq = 5; seq <= 9; ++seq) {
+        can_request(0x01, seq, 0x81);
+        CHECK(can_submits == 3 && can_finishes == 2);
+        check_can(3, 1, 1, seq == 9, 1);
+    }
+    CHECK(receive(&inbound, NULL) == ERR_OK);
+    server_update(true);
+    CHECK(closes == 1 && !inbound.recv);
+    now += 99U;
+    server_update(false);
+    CHECK(can_submits == 3 && can_finishes == 2);
+    check_can(3, 1, 1, 1, 1);
+    ++now;
+    fake_can_mailbox = 2U;
+    server_update(false);
+    check_finish(3, 1U, true);
+    CHECK(can_submits == 4 && can_values[3] == 0x00);
+    check_can(4, 1, 2, 1, 1);
+
+    /* Drain exactly four retained requests with no TCP connection or link. */
+    for (unsigned i = 0; i < 4U; ++i) {
+        fake_can_tsr = 0x00000300U;
+        server_update(false);
+        check_finish(4U + i, 2U, false);
+        CHECK(can_submits == (i == 3U ? 7U : 5U + i));
+        CHECK(can_values[3U + i] == (i & 1U));
+        check_can(can_submits, 2U + i, 2, 1, i & 1U);
+    }
+    CHECK(written == 54 && server_accepted == 8 && server_rejected == 1);
+
+    accept_inbound();
+    can_submit_error = true;
+    can_request(0x01, 10, 0x81);
+    CHECK(can_submits == 8 && can_values[7] == 0x00 && can_finishes == 7);
+    check_can(7, 5, 3, 1, 1);
+    server_update(true);
+    CHECK(can_submits == 8 && can_finishes == 7 && written == 60);
+    CHECK(server_accepted == 9 && server_rejected == 1);
+    check_can(7, 5, 3, 1, 1);
+}
+
 int main(int argc, char **argv)
 {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"exchange", exchange}, {"stream", stream}, {"malformed", malformed},
         {"sequence", sequence}, {"debounce", debounce}, {"reconnect", reconnect},
         {"timeout", timeout}, {"send", send_backpressure}, {"close", close_backpressure},
-        {"lifecycle", lifecycle}
+        {"lifecycle", lifecycle}, {"can", can}
     };
     CHECK(argc == 2);
     for (unsigned i = 0; i < sizeof tests / sizeof *tests; ++i) {

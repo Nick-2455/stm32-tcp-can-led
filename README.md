@@ -1,58 +1,111 @@
-# STM32 Ethernet button baseline
+# STM32 TCP → CAN → LED
 
-Two STM32F769I-DISCO boards exchange a request and a correlated reply over Ethernet/TCP. Press the client’s blue user button (PA0) once after link-up. The server validates the request and replies `ACCEPTED` or `BAD_REQUEST`. **`ACCEPTED` means request validation only.** Neither board drives an application LED or sends CAN frames. The external LM3S2110 node is not needed for this baseline.
+Dos STM32F769I-DISCO intercambian una petición y una respuesta correlada por Ethernet/TCP. Al
+pulsar el botón azul USER (PA0) del cliente, el servidor valida la petición, responde `ACCEPTED` o
+`BAD_REQUEST` y hace destellar su LD1 rojo. **`ACCEPTED` solo significa que la petición era
+válida.** La etapa CAN hacia el nodo LM3S2110 está pendiente (`docs/entrega.md`, sección 5).
 
-## Offline build and test
+## Estructura
 
-From the repository root:
+Cada carpeta de placa es un proyecto STM32CubeIDE completo, con la estructura que genera
+STM32CubeMX 6.18.1 para el paquete **STM32Cube FW_F7 V1.17.4**:
 
-```sh
-make test                # Host C compiler and Python 3; no sockets or boards
-make cache-test          # Run just the startup cache policy tests
-make link-test           # Real driver link poll with host HAL/MDIO stubs
-make wire-test           # Real client/server + lwIP + driver copies; modeled hardware/peer
-make -j6 firmware        # Build both images and validate both linker maps
-make -C placa-cliente    # Build just the client
-make -C placa-servidor   # Build just the server
+```text
+placa-cliente/ y placa-servidor/
+├── placa-*.ioc                  configuración CubeMX (RCC HSE, ETH RMII, LWIP, USART1, I2C4, MPU)
+├── .project, .cproject          proyecto STM32CubeIDE (Debug y Release)
+├── STM32F769NIHX_FLASH.ld       linker (ver «Desviaciones»)
+├── Core/Inc, Core/Src           main.c, stm32f7xx_it.c, stm32f7xx_hal_msp.c, app_*.c
+├── LWIP/App, LWIP/Target        lwip.c (MX_LWIP_Init/MX_LWIP_Process), ethernetif.c, lwipopts.h
+├── Drivers/                     HAL F7, CMSIS, BSP STM32F769I-Discovery, componente lan8742
+└── Middlewares/Third_Party/LwIP LwIP 2.1.2
 ```
 
-Firmware produces `<board>/build/<board>.{elf,hex,bin,map}`. It requires GNU Arm Embedded tools and Python 3. The default `GCC_PATH` in [`common/firmware.mk`](common/firmware.mk) is the classroom-approved STM32CubeIDE GNU Arm 14.3 toolchain. Override it with `make firmware GCC_PATH=/path/to/toolchain/bin`, or use `make firmware GCC_PATH=` if `arm-none-eabi-gcc`, `objcopy` and `size` (all prefixed `arm-none-eabi-`) are already on `PATH`. Build scripts do not access the network, flash boards, or require any sibling project. The shared linker script places Ethernet DMA, stack and data in SRAM1. Startup keeps both Cortex-M7 caches disabled for the legacy Ethernet DMA path: it skips cache maintenance for a cache already off and uses the CMSIS disable routine for each cache that is on (I-cache before D-cache when both are on).
+El código propio está dentro de los bloques `/* USER CODE BEGIN … */` o en módulos propios:
+`Core/Src/app_cliente.c` / `app_servidor.c` y `Core/Inc/app.h` / `app_tcp.h`. Las dos cabeceras y
+`lwipopts.h` deben ser idénticas en ambos proyectos; `make test` lo comprueba.
 
-## Verification status
+## Compilar y probar
 
-Independent offline verification **passed** on the isolated firmware snapshot `a3bbe91`: both ARM firmware builds, both SRAM1 map checks, and three extra TCP probes (`retry-fin`, `blocked-expiry`, and `wrap-invalid`). `make test` now runs those probes alongside the original ten TCP host scenarios and LAN8742A PHY tests. The firmware builds report legacy HAL unused-parameter warnings and newlib `nosys` warnings for unimplemented file I/O system calls; they are not warning-free. Historical test-first RED evidence for the original TCP baseline is unavailable.
+- **STM32CubeIDE:** *File → Import → Existing Projects into Workspace* y elige la raíz del repositorio;
+  aparecen `placa-cliente` y `placa-servidor`. *Build* genera `Debug/<proyecto>.elf`.
+- **Línea de comandos** (mismo compilador y opciones que la configuración Debug de CubeIDE):
 
-The original application host tests use raw TCP API fakes, not the real lwIP stack. In particular, the mocked `tcp_close()` branches returning `ERR_MEM` exercise defensive handling only; the vendored `tcp.c` defers the close when sending FIN returns `ERR_MEM` and returns `ERR_OK` to the caller. These checks are not real-stack integration or physical-board proof. The baseline client faulted during startup cache maintenance on one Rev A board. The startup cache tests use a fake `SCB->CCR` and fake CMSIS routines to verify which routines are called and in what order; they cannot reproduce the Cortex-M7 fault or prove the correction on hardware. The startup correction was subsequently flashed and physically checked: ticks advanced on both boards with caches off and no HardFault. However, the actual TCP/button exchange still timed out; no physical TCP success has been established. CAN and the external LED remain deferred.
+```sh
+make test       # Pruebas en PC: lógica TCP con dobles de la Raw API y con la pila lwIP 2.1.2 real
+make firmware   # Compila ambas placas (tools/cubeide.mk) y comprueba el mapa de memoria
+```
 
-The current offline correction distinguishes an unreadable PHY status from a confirmed link loss. An MDIO read error no longer calls `HAL_ETH_Stop()` or clears the interface flags; a successful read showing link loss still stops the MAC. `make link-test` compiles the production driver poll with real lwIP declarations and test-only HAL/MDIO stubs; it does not run the real MAC, DMA or lwIP stack. This corrects a reproduced software defect, **not a confirmed root cause of the physical timeout**. The previously failed TX-only DSB experiment remains explicitly unvalidated. Fresh ARM builds and both SRAM1 map checks passed for the current correction. [Two-board checks](docs/classroom-tests.md), including capture of payload bytes before DMA ownership is returned, remain pending. The independent all-mode error/recovery probe is preserved in `tests/link_extra.c` and runs with `make link-test`.
+`GCC_PATH` apunta por defecto a la toolchain GNU Arm 14.3 de STM32CubeIDE; cámbiala con
+`make firmware GCC_PATH=/ruta/bin`. Las pruebas en laboratorio están en `docs/classroom-tests.md`.
 
-### Real-stack payload diagnosis
+## Estado de verificación
 
-`make wire-test` runs each production role in a fresh host process against a deterministic raw Ethernet peer. It links the vendored lwIP implementation and includes production Ethernet copy code, replacing only HAL/peripheral access. It checks ARP, TCP handshakes, exact request `54 01 00 00 00 11` and reply `54 81 00 00 00 11`, independent IP/TCP checksums, and a real two-pbuf TX chain. An injected six-byte payload replaced with zeros while retaining its original checksum is dropped by real lwIP: no client acceptance or server counter change; a valid retransmission then succeeds.
+- Ambos proyectos compilan **sin errores ni avisos** en STM32CubeIDE (importación y *build*
+  *headless*, Debug y Release) y con `make firmware`. El mapa de memoria pasa `tests/check_map.py`.
+- `make test` pasa: los 10 escenarios TCP y las 3 pruebas independientes de la base anterior (ahora
+  contra las máquinas de estados nuevas), y la prueba con lwIP 2.1.2 real para cliente y servidor
+  (ARP, *handshake*, checksums y rechazo de una carga útil a ceros con checksum viejo).
+- **Sin probar en placa.** El driver ETH cambió (HAL 1.17); el `TIMEOUT` del issue #1 se observó
+  con el driver anterior y hay que repetir la prueba (`docs/depuracion.md`).
+- Los `.ioc` están escritos a mano con el formato de los `.ioc` reales de la asignatura, porque en
+  este equipo no hay STM32CubeMX (STM32CubeIDE 2.x ya no lo integra). **No se han abierto en
+  CubeMX.**
 
-The host adapter uses 8-byte pool alignment on 64-bit hosts to satisfy native pointers; **firmware retains 4-byte alignment** for the STM32 ABI. This is a software-path integration test, not the same ARM binary, actual vendor HAL execution, simultaneous two-board testing, DMA/cache/barrier validation or a wire capture. Passing narrows the modeled software path but does not establish the physical timeout's cause.
+## Regenerar con CubeMX
+
+Abre `placa-*.ioc` con STM32CubeMX 6.18.1 y, antes de pulsar *Generate Code*, haz una copia o un
+commit. CubeMX conserva los bloques `USER CODE`, pero en este proyecto hay cambios que CubeMX podría
+sobrescribir. Después de regenerar, revisa con `git diff`:
+
+1. `LWIP/Target/ethernetif.c`: los bloques `USER CODE` `low_level_output`,
+   `ETH link state filter` y `ETH link code for User BSP`. Además, que siga habiendo
+   `static uint8_t MACAddr[6]`, `TxConfig.ChecksumCtrl = ETH_CHECKSUM_DISABLE` y la comprobación
+   de `LAN8742_Init()`.
+2. `LWIP/Target/lwipopts.h`: `CHECKSUM_BY_HARDWARE 0` y los valores del curso.
+3. `STM32F769NIHX_FLASH.ld`: CubeMX no lo sobrescribe si ya existe; si se regenerara, vuelve a
+   poner las regiones `RAM`/`ETH_DESC` y las secciones `.RxDecripSection`/`.TxDecripSection`.
+4. Después, `make test` y `make firmware`.
+
+## Desviaciones respecto a las reglas del curso
+
+| Punto | Qué se hizo y por qué |
+| --- | --- |
+| `BSP_PB_GetState(BUTTON_USER) == PB_SET` | En el BSP de esta placa `PB_SET` vale `0` y el botón es activo en alto: esa comparación sería verdadera con el botón **suelto**. Se usa `== GPIO_PIN_SET`. |
+| I2C4 en el `.ioc` | El BSP base (`stm32f769i_discovery.c`) necesita `HAL_I2C_MODULE_ENABLED`; sin un I2C en el `.ioc`, CubeMX lo quitaría de `stm32f7xx_hal_conf.h` al regenerar. Solo se inicializa (`MX_I2C4_Init`). |
+| Linker | Datos, *heap* y pila en SRAM1 (`0x20020000`); descriptores DMA en SRAM2 (`0x2007C000`, región 1 de la MPU como memoria *device*). La DTCM no se usa. |
+| Checksums por software | `CHECKSUM_BY_HARDWARE 0`: lwIP calcula y comprueba los checksums, que es lo que verifican las pruebas con lwIP real. |
+| `low_level_output` | La HAL 1.17 solo libera un descriptor TX con `HAL_ETH_ReleaseTxPacket()`. La plantilla de ST no lo llama en modo sondeo y el envío quedaría bloqueado (`BUSY`) tras 4 tramas. |
+| Error de lectura MDIO | `LAN8742_GetLinkState()` devuelve un valor negativo, que la plantilla trataría como enlace caído y detendría el MAC. Se ignora, igual que en la base anterior. |
+| Rev A | Reinicio RMII del ejemplo oficial de ST para esta placa (`docs/depuracion.md`). |
+| BSP | Solo se copian `stm32f769i_discovery.c/.h`. LCD, SDRAM, TS y fuentes no se usan; por tanto no aplica comentar `nt35510.h`/`adv7533.h`. |
+| `tcp_arg()` | No se usa: no está en la lista de funciones del curso. |
 
 ## Ethernet
 
-| Board | IPv4 / mask | Locally administered MAC | TCP |
+| Placa | IPv4 / máscara | MAC (administrada localmente) | TCP |
 | --- | --- | --- | --- |
-| [Client](placa-cliente/) | `192.168.77.1/24` | `02:00:00:00:77:01` | Dials `192.168.77.2:5000` |
-| [Server](placa-servidor/) | `192.168.77.2/24` | `02:00:00:00:77:02` | Listens on port `5000` |
+| [Cliente](placa-cliente/) | `192.168.77.1/24` | `02:00:00:00:77:01` | Conecta a `192.168.77.2:5000` |
+| [Servidor](placa-servidor/) | `192.168.77.2/24` | `02:00:00:00:77:02` | Escucha en el puerto `5000` |
 
-Use an isolated switch with both boards on the same VLAN, or connect the RJ45 ports directly. If direct wiring will not negotiate a link, use the switch; direct copper wiring depends on PHY auto-MDI/MDI-X and may otherwise need a crossover cable. No gateway, DHCP, host IP change, or Internet access is required. Do not attach these static addresses or the legacy classroom stack to a shared or untrusted network. Avoid running duplicate boards with the same image on the same LAN.
+Usa un switch aislado o conecta los RJ45 directamente. Sin gateway, DHCP ni acceso a Internet. No
+conectes estas direcciones estáticas a una red compartida.
 
-## Wire protocol
+## Protocolo
 
-TCP is a byte stream. Each frame is exactly six bytes; there is no delimiter or padding.
+TCP es un flujo de bytes. Cada trama mide exactamente seis bytes, sin delimitador ni relleno.
 
-| Offset | Size | Value |
+| Offset | Tamaño | Valor |
 | --- | --- | --- |
-| 0 | 1 | Magic/version `0x54` |
-| 1 | 1 | `0x01` request; `0x81` ACCEPTED; `0x82` BAD_REQUEST |
-| 2 | 4 | Request sequence, unsigned big-endian; echoed unchanged in replies |
+| 0 | 1 | Magic/versión `0x54` |
+| 1 | 1 | `0x01` petición; `0x81` ACCEPTED; `0x82` BAD_REQUEST |
+| 2 | 4 | Secuencia, entero sin signo big-endian; se devuelve sin cambios |
 
-Example: `54 01 00 00 00 01` → `54 81 00 00 00 01`. A complete frame with the wrong magic or request opcode returns `BAD_REQUEST` with the same four sequence bytes, e.g. `53 01 00 00 00 02` → `54 82 00 00 00 02`. The server retains partial frames between reads, consumes coalesced frames in order, and discards an incomplete final frame on EOF without sending an acknowledgment. There is no attempt to resynchronize a misaligned stream. The client writes one frame per connection and requires one matching reply, then closes. A wrong sequence, magic or reply opcode cannot produce `ACCEPTED`.
+Ejemplo: `54 01 00 00 00 01` → `54 81 00 00 00 01`. Una trama completa con magic u opcode erróneo
+devuelve `BAD_REQUEST` con la misma secuencia: `53 01 00 00 00 02` → `54 82 00 00 00 02`. El
+servidor conserva tramas parciales entre lecturas, procesa en orden las tramas que llegan juntas y
+descarta una trama final incompleta al cerrarse la conexión, sin responderla. El cliente escribe una
+trama por conexión, exige una respuesta coincidente y cierra.
 
-Spanish delivery docs: [architecture, protocol and wiring](docs/entrega.md), [timeout debugging guide](docs/depuracion.md) and [additional client guide](docs/cliente-adicional.md).
-
-See [classroom checks](docs/classroom-tests.md) for hardware validation and [vendor provenance](docs/vendor-provenance.md) for dependency and license locations.
+Documentación: [arquitectura, protocolo y CAN](docs/entrega.md), [pruebas en laboratorio](docs/classroom-tests.md),
+[depuración del TIMEOUT](docs/depuracion.md) y [cliente adicional](docs/cliente-adicional.md).

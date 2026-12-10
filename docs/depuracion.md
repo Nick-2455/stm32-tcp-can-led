@@ -1,61 +1,60 @@
 # Guía de depuración del TIMEOUT (issue #1)
 
 Objetivo: reproducir exactamente el fallo y razonar con documentación de ST antes de cambiar
-código. **No** añadir barreras, *polling* ni aumentar tiempos límite a ciegas. Eso ya se probó:
-un `__DSB` en TX y un *poll* periódico no lo resolvieron.
+código. **No** añadas barreras, *polling* ni aumentes tiempos límite a ciegas.
 
-## 1. Reproducir el commit exacto
+## 1. Contexto
 
-```sh
-git fetch origin
-git switch feat/tcp-client-server   # firmware e192f97 o posterior sin cambios en common/ ni placa-*/
-git status --short                  # debe estar limpio; no programes imágenes de un árbol sucio
-make test && make -j6 firmware
-```
+El `TIMEOUT` se observó con la base anterior (HAL F7 1.2.5 con el driver ETH *legacy* y lwIP 2.0.3):
+la petición llegaba al servidor, pero la respuesta (o la propia petición, con la carga útil a ceros)
+no se recibía bien. Un `__DSB` en TX y un *poll demand* periódico no lo resolvieron.
 
-Programa cada placa con su `placa-*/build/*.elf` (procedimiento en `docs/classroom-tests.md`) e
-identifica los roles cada vez: el número de serie del ST-LINK no es fijo entre sesiones.
+La base actual usa el driver ETH de **HAL 1.17** (`HAL_ETH_Transmit`, `HAL_ETH_ReadData`,
+recepción *zero-copy*) y **LwIP 2.1.2**, como genera CubeMX. Ese camino es distinto, así que el fallo
+puede haber desaparecido o cambiado. **Lo primero es repetir la prueba conjunta** de
+`docs/classroom-tests.md` con la base nueva.
 
-## 2. Síntoma observado
+## 2. Silicio Rev A
 
-| Observación | Valor |
+La placa cliente original es **Rev A**. El ejemplo oficial de ST para esta misma placa
+(`Projects/STM32F769I-Discovery/Applications/LwIP/LwIP_HTTP_Server_Netconn_RTOS`, `RMII_Thread`)
+reinicia la selección RMII mientras no llega ninguna trama unicast buena y se acumulan errores de
+CRC. `ethernet_link_check_state()` hace lo mismo cada 100 ms solo si `HAL_GetREVID() == 0x1000`
+(bloque `USER CODE BEGIN ETH link code for User BSP`). El arranque imprime el `REV_ID` por UART1.
+
+Esto **no está probado** como causa del issue #1; es la mitigación que ST aplica a esa revisión.
+
+## 3. Qué capturar si vuelve a fallar
+
+Con el depurador (SWD; nunca SWO/ITM, que no está disponible en esta placa), justo después de un
+`TIMEOUT`:
+
+| Dato | Dónde |
 | --- | --- |
-| Cliente tras pulsar | `client_result = 7` (TIMEOUT), sin bytes de respuesta nuevos |
-| Servidor | `server_accepted` aumenta: la petición llega y se valida |
-| Descriptor TX del servidor con la respuesta | `0xB0100000` (OWN = 1), 60 bytes, pendiente indefinidamente |
-| `ETH->DMASR` servidor | `0x00660444` |
-| `ETH->DMAOMR` servidor | `0x02202006` (ST = 1, TX arrancado) |
-| Con *breakpoints* en la transmisión del HAL | funcionó una vez (secuencia 3). Es sensible a la temporización, **no** prueba un arreglo. |
+| `REV_ID` y salida de UART1 de ambas placas | terminal serie |
+| `client_state`, `client_result`, `client_sequence` | *Expressions* (cliente) |
+| `server_state`, `server_accepted`, `server_rejected` | *Expressions* (servidor) |
+| `ETH->DMASR`, `ETH->DMAOMR` | *SFRs* |
+| `ETH->MMCRGUFCR` (unicast buenas), `ETH->MMCRFCECR` (errores CRC) | *SFRs* |
+| `heth.ErrorCode`, `heth.TxDescList.BuffersInUse` | *Expressions* |
+| `DMATxDscrTab[i].DESC0` y `DMARxDscrTab[i].DESC0` (bit 31 = OWN) | *Memory*, `0x2007C000` |
 
-## 3. Lectura de los registros (verificar contra RM0410)
-
-Decodificación de `DMASR = 0x00660444` con la tabla de bits del manual de referencia. Confírmala
-en el documento antes de basar cualquier decisión en ella:
-
-- bit 2 `TBUS` = 1: el DMA encontró un descriptor TX que no le pertenecía.
-- bits 22:20 `TPS` = `110`: proceso de transmisión **suspendido**.
-- bits 19:17 `RPS` = `011`: recepción activa, esperando paquetes.
-
-Hipótesis a demostrar, no a aplicar: el DMA lee el descriptor antes de ver `OWN = 1` y se
-suspende. El HAL solo escribe `DMATPDR` (*poll demand*) si en ese instante ya ve `TBUS`. Si la
-suspensión ocurre justo después de esa comprobación, nadie vuelve a despertar al DMA. Revisar
-`HAL_ETH_TransmitFrame` en `vendor/Drivers/STM32F7xx_HAL_Driver/Src/stm32f7xx_hal_eth.c`
-(alrededor de las líneas 671–764).
+Decodifica `DMASR` con la tabla del RM0410 antes de sacar conclusiones (TPS bits 22:20, RPS bits
+19:17, TBUS bit 2, RBUS bit 7).
 
 ## 4. Documentación de ST que hay que revisar
 
 | Documento | Qué buscar |
 | --- | --- |
-| **RM0410** (manual de referencia STM32F76xxx/77xxx), capítulo Ethernet | Diagrama de estados del DMA TX, condición de suspensión, `ETH_DMATPDR`, bits `TBUS`/`TPS` de `DMASR`, orden de escritura de `TDES0.OWN` |
-| **ES0334** (errata de STM32F76x/77x) | Erratas de Ethernet DMA y TX *poll demand* |
-| HAL `stm32f7xx_hal_eth.c` de **STM32Cube_FW_F7 V1.17.x** (driver nuevo) | Si escribe `DMATPDR` de forma incondicional tras ceder el descriptor, y con qué barrera |
-| **AN4667** (arquitectura y rendimiento de STM32F7) | Orden de accesos a SRAM1 entre CPU y DMA, *write buffer* |
+| **RM0410** (STM32F76xxx/77xxx), capítulo Ethernet | Estados del DMA TX/RX, `ETH_DMATPDR`, contadores MMC |
+| **ES0334** (errata STM32F76x/77x) | Erratas de Ethernet y RMII en Rev A |
+| HAL `stm32f7xx_hal_eth.c` de STM32Cube FW_F7 V1.17.4 | `HAL_ETH_Transmit`, `HAL_ETH_ReleaseTxPacket`, `HAL_ETH_ReadData` |
+| **AN4667** (arquitectura de STM32F7) | Accesos CPU/DMA a SRAM1 y SRAM2 |
 
 ## 5. Criterio para aceptar un cambio
 
 1. Una cita del manual o de la errata que explique el mecanismo.
-2. Una captura **sin depurador** que muestre el estado antes y después del cambio (registros
-   anteriores y `TPS`).
+2. Una captura **sin depurador** que muestre el estado antes y después del cambio.
 3. Al menos 10 pulsaciones seguidas con `ACCEPTED` sin depurador. Además, `make test` debe pasar.
 
 Registra cada intento, también los fallidos, como comentario en el issue #1.

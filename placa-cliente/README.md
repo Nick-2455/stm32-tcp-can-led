@@ -1,7 +1,14 @@
-# Client board
+# placa-cliente
 
-Build the STM32F769I-DISCO client with `make -C placa-cliente` from the repository root. The debugger image is `placa-cliente/build/placa-cliente.elf`.
+Proyecto STM32CubeIDE de la placa cliente (STM32F769I-DISCO, `192.168.77.1`). La lógica está en
+`Core/Src/app_cliente.c`; `main.c` llama a `MX_LWIP_Process()` y `client_update()` en el `while (1)`.
 
-The active-high PA0 user button must remain stable for 50 ms on both press and release. A held button at boot, bounce, or a continued hold does not repeat a request. The client starts at most one TCP attempt per debounced rising edge, with no queue or automatic retry. Presses while busy are ignored. A press without link reports `CLIENT_NO_LINK`; after link returns, release and press again. Connect and send/response phases are bounded at 3 s and 2 s respectively. Close retry, if needed, gets a separate 2 s cleanup budget and does not erase a validated result.
+El botón USER (PA0, activo en alto) se lee con `BSP_PB_GetState(BUTTON_USER)` y debe mantenerse
+estable 50 ms al pulsar y al soltar. Mantenerlo pulsado al arrancar, los rebotes o seguir pulsando no
+repiten la petición. Cada flanco de subida inicia como mucho un intento TCP, sin cola ni reintento
+automático; las pulsaciones mientras hay una petición en curso se ignoran. Sin enlace se informa
+`NO_LINK`. Las fases de conexión y de envío/respuesta duran como máximo 3 s y 2 s.
 
-Inspect these SWD symbols without expecting serial output: `client_sequence` counts allocated attempts (including synchronous connection failures, wrapping at 32 bits); `client_result` reports the latest state. The enum values in [`common/app.h`](../common/app.h) include `CLIENT_ACCEPTED` (validation only), `CLIENT_REJECTED`, `CLIENT_PROTOCOL_ERROR`, `CLIENT_NO_LINK`, `CLIENT_TIMEOUT`, and `CLIENT_TCP_ERROR`. `board_fault` reports boot/init errors (1 HAL, 2 clocks, 3 Ethernet).
+Por UART1 (115200 8N1, COM virtual del ST-LINK) se imprimen el arranque, los cambios de enlace y cada
+cambio de `client_result`. Por SWD se pueden inspeccionar `client_state`, `client_result` y
+`client_sequence`.

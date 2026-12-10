@@ -1,7 +1,0 @@
--std=c11
--D__DSB()=((void)0)
--I.
--I../link_stubs
--I../../common
--I../../vendor/Middlewares/Third_Party/LwIP/src/include
--I../../vendor/Middlewares/Third_Party/LwIP/system

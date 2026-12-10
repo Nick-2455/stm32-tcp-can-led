@@ -1,4 +1,4 @@
-/* Real client + lwIP + Ethernet copies; only the peripheral/wire peer is modeled. */
+/* Real client/server apps + real lwIP 2.1.2; only the Ethernet wire is modeled. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -6,102 +6,47 @@
 #include <stdint.h>
 #include "lwip/init.h"
 #include "lwip/netif.h"
+#include "lwip/etharp.h"
 #include "netif/ethernet.h"
-#include "../../common/app.h"
-#include "../../placa-servidor/led.h"
+#include "app.h"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
-static void *copy_driver(void *dst, const void *src, size_t size);
-#if defined(__APPLE__)
-#define section(name) section("__DATA,__eth_dma")
-#endif
-/* macOS fortifies memcpy with a macro; intercept only the included driver. */
-#undef memcpy
-#define memcpy copy_driver
-#include "../../common/ethernetif.c"
-#undef memcpy
-#if defined(__APPLE__)
-#undef section
-#endif
+#define MAX_FRAME 1522U
 
 static_assert(MEM_ALIGNMENT >= _Alignof(struct pbuf), "Host pbuf pointers require native alignment");
 
-TestETH test_eth;
-TestRCC test_rcc;
 static uint32_t tick;
-static uint8_t frames[32][MAX_FRAME], incoming[MAX_FRAME], copied[MAX_FRAME];
-static unsigned sizes[32], frame_count, incoming_size, copy_size, copy_parts;
-static unsigned data_copy_parts;
+static uint8_t frames[32][MAX_FRAME], incoming[MAX_FRAME];
+static unsigned sizes[32], frame_count;
 static bool server_role;
 static const uint8_t client_mac[6] = {2, 0, 0, 0, 0x77, 1};
 static const uint8_t server_mac[6] = {2, 0, 0, 0, 0x77, 2};
 static const uint8_t request_bytes[6] = {0x54, 1, 0, 0, 0, 0x11};
 
-static void *copy_driver(void *dst, const void *src, size_t size)
-{
-    uintptr_t offset = (uintptr_t)dst - (uintptr_t)&tx_buf[0][0];
-    if (offset < sizeof tx_buf[0]) {
-        if (!offset) copy_size = copy_parts = 0;
-        CHECK(offset == copy_size && copy_size + size <= sizeof copied);
-        memcpy(copied + copy_size, src, size);
-        copy_size += (unsigned)size;
-        ++copy_parts;
-    }
-    return memcpy(dst, src, size);
-}
-
-uint32_t HAL_GetTick(void) { return tick; }
 u32_t sys_now(void) { return tick; }
 void board_led_set(bool on) { (void)on; }
-void HAL_GPIO_Init(int port, GPIO_InitTypeDef *pins) { (void)port; (void)pins; }
-int HAL_ETH_Init(ETH_HandleTypeDef *h) { CHECK(h->Instance == ETH); return HAL_OK; }
-int HAL_ETH_DMATxDescListInit(ETH_HandleTypeDef *h, ETH_DMADescTypeDef *d, uint8_t *b, unsigned n)
+
+static err_t wire_output(struct netif *n, struct pbuf *p)
 {
-    CHECK(n == ETH_TXBUFNB);
-    h->TxDesc = d;
-    d->Buffer1Addr = (uintptr_t)b;
-    return HAL_OK;
+    (void)n;
+    CHECK(frame_count < 32U && p->tot_len <= MAX_FRAME);
+    CHECK(pbuf_copy_partial(p, frames[frame_count], p->tot_len, 0) == p->tot_len);
+    sizes[frame_count++] = p->tot_len;
+    return ERR_OK;
 }
-int HAL_ETH_DMARxDescListInit(ETH_HandleTypeDef *h, ETH_DMADescTypeDef *d, uint8_t *b, unsigned n)
+
+static err_t wire_init(struct netif *n)
 {
-    CHECK(n == ETH_RXBUFNB);
-    h->RxFrameInfos.FSRxDesc = d;
-    d->Buffer1Addr = (uintptr_t)b;
-    d->Buffer2NextDescAddr = (uintptr_t)d;
-    d->Status = ETH_DMARXDESC_OWN;
-    return HAL_OK;
+    n->name[0] = 's';
+    n->name[1] = 't';
+    n->hwaddr_len = ETH_HWADDR_LEN;
+    memcpy(n->hwaddr, server_role ? server_mac : client_mac, ETH_HWADDR_LEN);
+    n->mtu = 1500;
+    n->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP;
+    n->output = etharp_output;
+    n->linkoutput = wire_output;
+    return ERR_OK;
 }
-int HAL_ETH_TransmitFrame(ETH_HandleTypeDef *h, uint32_t size)
-{
-    CHECK(frame_count < 32U && size <= MAX_FRAME && size == copy_size);
-    memcpy(frames[frame_count], (void *)h->TxDesc->Buffer1Addr, size);
-    CHECK(memcmp(frames[frame_count], copied, size) == 0);
-    sizes[frame_count++] = size;
-    if (size == 60U && memcmp(copied + 54, request_bytes, 6) == 0)
-        data_copy_parts = copy_parts;
-    return HAL_OK;
-}
-int HAL_ETH_GetReceivedFrame(ETH_HandleTypeDef *h)
-{
-    if (!incoming_size) return HAL_ERROR;
-    ETH_DMADescTypeDef *d = h->RxFrameInfos.FSRxDesc;
-    CHECK(d->Status & ETH_DMARXDESC_OWN);
-    memcpy((void *)d->Buffer1Addr, incoming, incoming_size);
-    d->Status = 0;
-    h->RxFrameInfos.buffer = d->Buffer1Addr;
-    h->RxFrameInfos.length = incoming_size;
-    h->RxFrameInfos.SegCount = 1U;
-    incoming_size = 0;
-    return HAL_OK;
-}
-int HAL_ETH_ReadPHYRegister(ETH_HandleTypeDef *h, uint16_t address, uint32_t *value)
-{ (void)h; CHECK(address == PHY_BSR || address == PHY_SR); *value = address == PHY_BSR ? 0x24U : 0x10U; return HAL_OK; }
-int HAL_ETH_WritePHYRegister(ETH_HandleTypeDef *h, uint16_t address, uint32_t value)
-{ (void)h; CHECK(address == PHY_BCR && value == 0x1200U); return HAL_OK; }
-int HAL_ETH_ConfigMAC(ETH_HandleTypeDef *h, void *config)
-{ (void)h; CHECK(config == NULL); return HAL_OK; }
-int HAL_ETH_Start(ETH_HandleTypeDef *h) { (void)h; return HAL_OK; }
-int HAL_ETH_Stop(ETH_HandleTypeDef *h) { (void)h; return HAL_OK; }
 
 static uint16_t get16(const uint8_t *p) { return (uint16_t)((p[0] << 8) | p[1]); }
 static uint32_t get32(const uint8_t *p)
@@ -142,10 +87,10 @@ static uint8_t *tcp_frame(unsigned i)
 }
 static void inject(struct netif *n, unsigned size)
 {
-    CHECK(size <= MAX_FRAME && !incoming_size);
-    incoming_size = size;
-    ethernetif_input(n);
-    CHECK(!incoming_size && (eth.RxFrameInfos.FSRxDesc->Status & ETH_DMARXDESC_OWN));
+    CHECK(size <= MAX_FRAME);
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)size, PBUF_POOL);
+    CHECK(p && pbuf_take(p, incoming, (u16_t)size) == ERR_OK);
+    if (n->input(p, n) != ERR_OK) pbuf_free(p);
 }
 static void arp_reply(struct netif *n)
 {
@@ -186,16 +131,14 @@ static void peer_tcp(struct netif *n, uint16_t port, uint32_t seq, uint32_t ack,
 
 static void setup(struct netif *n, bool is_server)
 {
-    static uint8_t role;
     server_role = is_server;
-    role = is_server ? 2 : 1;
     ip4_addr_t ip, mask, gateway;
-    IP4_ADDR(&ip, 192,168,77,role); IP4_ADDR(&mask, 255,255,255,0); IP4_ADDR(&gateway, 0,0,0,0);
+    IP4_ADDR(&ip, 192,168,77,is_server ? 2 : 1); IP4_ADDR(&mask, 255,255,255,0); IP4_ADDR(&gateway, 0,0,0,0);
     lwip_init();
-    CHECK(netif_add(n, &ip, &mask, &gateway, &role, ethernetif_init, ethernet_input) == n);
+    CHECK(netif_add(n, &ip, &mask, &gateway, NULL, wire_init, ethernet_input) == n);
     netif_set_default(n);
-    tick = PHY_POLL_MS;
-    ethernetif_poll_link(n);
+    netif_set_up(n);
+    netif_set_link_up(n);
     CHECK(netif_is_up(n) && netif_is_link_up(n));
     frame_count = 0; /* Ignore the permitted gratuitous ARP during interface setup. */
 }
@@ -227,7 +170,7 @@ static int client_case(void)
     uint8_t *data = tcp_frame(3);
     CHECK(data[12] == 0x50U && (data[13] & 0x18U) == 0x18U);
     CHECK(get16(frames[3] + 16) == 46U && get32(data + 4) == seq);
-    CHECK(memcmp(data + 20, request_bytes, 6) == 0 && data_copy_parts >= 1U);
+    CHECK(memcmp(data + 20, request_bytes, 6) == 0);
     puts("PASS real lwIP: ARP, TCP handshake, TX bytes 54 01 00 00 00 11 and IP/TCP checksums");
     const uint8_t accepted[6] = {0x54, 0x81, 0, 0, 0, 0x11};
     unsigned before = frame_count;
@@ -235,18 +178,7 @@ static int client_case(void)
     CHECK(client_result == CLIENT_WAITING && client_sequence == 17U && frame_count == before);
     peer_tcp(&n, port, 9001U, seq + 6U, 0x18, accepted, 6, false);
     CHECK(client_result == CLIENT_ACCEPTED && client_sequence == 17U);
-    puts("PASS real lwIP: zeroed payload/stale checksum rejected; matching ACCEPTED received via RX copy");
-    /* COPY may yield one contiguous TCP pbuf: separately exercise a real chain. */
-    struct pbuf *head = pbuf_alloc(PBUF_RAW, 54, PBUF_RAM);
-    struct pbuf *tail = pbuf_alloc(PBUF_RAW, 6, PBUF_RAM);
-    CHECK(head && tail);
-    CHECK(pbuf_take(head, frames[3], 54) == ERR_OK && pbuf_take(tail, request_bytes, 6) == ERR_OK);
-    pbuf_cat(head, tail);
-    before = frame_count;
-    CHECK(n.linkoutput(&n, head) == ERR_OK && frame_count == before + 1U);
-    CHECK(copy_parts == 2U && sizes[before] == 60U && memcmp(frames[before], frames[3], 60) == 0);
-    CHECK(pbuf_free(head) == 2U);
-    puts("PASS real driver: two-pbuf chain copied byte-for-byte to modeled DMA buffer");
+    puts("PASS real lwIP: zeroed payload/stale checksum rejected; matching ACCEPTED accepted by the client");
     return 0;
 }
 

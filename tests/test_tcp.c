@@ -3,15 +3,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../common/app.h"
-#include "../placa-servidor/led.h"
+#include "app.h"
 #include "lwip/tcp.h"
 
 #define CHECK(test) do { if (!(test)) { \
     fprintf(stderr, "line %d: %s\n", __LINE__, #test); exit(1); \
 } } while (0)
 
-static struct tcp_pcb pool[8], inbound, other;
+static struct tcp_pcb pool[8], inbound = {.snd_buf = TCP_SND_BUF}, other = {.snd_buf = TCP_SND_BUF};
 static struct tcp_pcb *outbound;
 static tcp_accept_fn accept_fn;
 static tcp_connected_fn connected_fn;
@@ -35,6 +34,7 @@ struct tcp_pcb *tcp_new(void)
 {
     if (no_memory) return NULL;
     CHECK(allocations < sizeof pool / sizeof *pool);
+    pool[allocations].snd_buf = TCP_SND_BUF;
     return &pool[allocations++];
 }
 err_t tcp_bind(struct tcp_pcb *pcb, const ip_addr_t *ip, u16_t port)
@@ -57,7 +57,6 @@ err_t tcp_connect(struct tcp_pcb *pcb, const ip_addr_t *ip, u16_t port, tcp_conn
     connected_fn = fn;
     return connect_error;
 }
-void tcp_arg(struct tcp_pcb *pcb, void *arg) { pcb->callback_arg = arg; }
 void tcp_recv(struct tcp_pcb *pcb, tcp_recv_fn fn) { pcb->recv = fn; }
 void tcp_err(struct tcp_pcb *pcb, tcp_err_fn fn) { pcb->errf = fn; }
 void tcp_recved(struct tcp_pcb *pcb, u16_t len) { CHECK(pcb); recved += len; }

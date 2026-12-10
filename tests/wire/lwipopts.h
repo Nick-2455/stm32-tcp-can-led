@@ -2,7 +2,7 @@
 #ifndef TEST_WIRE_LWIPOPTS_H
 #define TEST_WIRE_LWIPOPTS_H
 #include <stdint.h>
-#include "../../common/lwipopts.h" // IWYU pragma: export
+#include "../../placa-cliente/LWIP/Target/lwipopts.h" // IWYU pragma: export
 #if UINTPTR_MAX > UINT32_MAX
 #undef MEM_ALIGNMENT
 #define MEM_ALIGNMENT 8

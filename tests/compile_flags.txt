@@ -1,0 +1,6 @@
+-std=c11
+-Ilink_stubs
+-D__DSB()=((void)0)
+-I../common
+-I../vendor/Middlewares/Third_Party/LwIP/src/include
+-I../vendor/Middlewares/Third_Party/LwIP/system

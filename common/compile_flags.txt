@@ -1,0 +1,14 @@
+--target=arm-none-eabi
+-mcpu=cortex-m7
+-mthumb
+-mfpu=fpv5-d16
+-mfloat-abi=hard
+-std=c11
+-DUSE_HAL_DRIVER
+-DSTM32F769xx
+-I.
+-I../vendor/Drivers/STM32F7xx_HAL_Driver/Inc
+-I../vendor/Drivers/CMSIS/Include
+-I../vendor/Drivers/CMSIS/Device/ST/STM32F7xx/Include
+-I../vendor/Middlewares/Third_Party/LwIP/src/include
+-I../vendor/Middlewares/Third_Party/LwIP/system

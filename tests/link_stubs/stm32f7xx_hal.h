@@ -9,6 +9,7 @@
 #define ETH_DMARXDESC_OWN 0x80000000U
 #define ETH_DMARXDESC_ES 0x8000U
 #define ETH_DMASR_RBUS 0x80U
+#define ETH_DMASR_TBUS 0x4U
 #define ETH_AUTONEGOTIATION_DISABLE 0
 #define ETH_RXPOLLING_MODE 0
 #define ETH_CHECKSUM_BY_SOFTWARE 0
@@ -38,7 +39,7 @@
 #define GPIOA 0
 #define GPIOC 0
 #define GPIOG 0
-typedef struct { uint32_t DMASR, DMARPDR; } TestETH;
+typedef struct { uint32_t DMASR, DMARPDR, DMATPDR; } TestETH;
 typedef struct { uint32_t AHB1ENR; } TestRCC;
 extern TestETH test_eth;
 extern TestRCC test_rcc;

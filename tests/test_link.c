@@ -23,8 +23,18 @@ int HAL_ETH_DMATxDescListInit(ETH_HandleTypeDef *h, ETH_DMADescTypeDef *d, uint8
 { (void)h; (void)d; (void)b; (void)n; return HAL_OK; }
 int HAL_ETH_DMARxDescListInit(ETH_HandleTypeDef *h, ETH_DMADescTypeDef *d, uint8_t *b, unsigned n)
 { (void)h; (void)d; (void)b; (void)n; return HAL_OK; }
+/* Model of HAL V1.2.5: publish OWN, then poll only if TBUS is already set.
+ * late_suspend models the DMA suspending right after that check, which is the
+ * hardware state captured in issue #1 (OWN=1, DMASR.TPS=6, TBUS=1). */
+static int late_suspend;
 int HAL_ETH_TransmitFrame(ETH_HandleTypeDef *h, uint32_t n)
-{ (void)h; (void)n; return HAL_OK; }
+{
+    (void)n;
+    h->TxDesc->Status |= ETH_DMATXDESC_OWN;
+    if (test_eth.DMASR & ETH_DMASR_TBUS) { test_eth.DMASR = 0U; test_eth.DMATPDR = 0U; }
+    if (late_suspend) test_eth.DMASR |= ETH_DMASR_TBUS;
+    return HAL_OK;
+}
 int HAL_ETH_GetReceivedFrame(ETH_HandleTypeDef *h) { (void)h; return HAL_ERROR; }
 int HAL_ETH_ReadPHYRegister(ETH_HandleTypeDef *h, uint16_t address, uint32_t *value)
 {
@@ -100,6 +110,41 @@ int main(void)
     poll(&n);
     assert(stops == 0U && starts == 1U && changes == 2U);
 
+    /* TX handoff: the DMA must be woken even when it suspends after HAL's TBUS check. */
+    static uint8_t frame[60], dma_buf[ETH_TX_BUF_SIZE];
+    ETH_DMADescTypeDef tx = { .Buffer1Addr = (uintptr_t)dma_buf };
+    tx.Buffer2NextDescAddr = (uintptr_t)&tx;
+    struct pbuf p = { .payload = frame, .len = sizeof frame, .tot_len = sizeof frame };
+    frame[54] = 0x54U;
+    for (late_suspend = 0; late_suspend <= 1; ++late_suspend) {
+        eth.TxDesc = &tx;
+        tx.Status = 0U;
+        test_eth.DMASR = 0U;
+        test_eth.DMATPDR = 0xFFFFFFFFU;
+        assert(output(&n, &p) == ERR_OK);
+        assert(tx.Status & ETH_DMATXDESC_OWN);
+        assert(dma_buf[54] == 0x54U);
+        if (test_eth.DMATPDR != 0U) {
+            fprintf(stderr, "FAIL TX late_suspend=%d: OWN frame left without poll demand\n",
+                    late_suspend);
+            return 1;
+        }
+    }
+    /* A descriptor still owned by the DMA is not overwritten, but the DMA is woken. */
+    late_suspend = 0;
+    frame[54] = 0x99U;
+    test_eth.DMATPDR = 0xFFFFFFFFU;
+    assert(output(&n, &p) == ERR_MEM);
+    assert(dma_buf[54] == 0x54U && test_eth.DMATPDR == 0U);
+    /* Link down: nothing is copied and the DMA is not touched. */
+    unsigned saved_mode = link_mode;
+    link_mode = 0U;
+    tx.Status = 0U;
+    test_eth.DMATPDR = 0xFFFFFFFFU;
+    assert(output(&n, &p) == ERR_IF);
+    assert(dma_buf[54] == 0x54U && test_eth.DMATPDR == 0xFFFFFFFFU && !(tx.Status & ETH_DMATXDESC_OWN));
+    link_mode = saved_mode;
+
     /* A successfully read cable loss still stops the MAC and clears both flags. */
     bsr = 0U;
     poll(&n);
@@ -119,5 +164,6 @@ int main(void)
     assert(netif_is_up(&n) && netif_is_link_up(&n) && starts == 3U);
     assert(writes == 2U); /* No unnecessary autonegotiation restarts. */
     puts("PASS driver poll: MDIO failures preserve link; real loss/recovery and HAL failures");
+    puts("PASS driver TX: poll demand after every handoff, including late DMA suspend");
     return 0;
 }

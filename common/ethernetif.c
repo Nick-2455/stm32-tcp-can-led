@@ -39,20 +39,37 @@ void HAL_ETH_MspInit(ETH_HandleTypeDef *handle)
     HAL_GPIO_Init(GPIOG, &pins);
 }
 
+/* HAL V1.2.5 issues a TX poll demand only if TBUS is already set when it checks.
+ * The DMA can read the descriptor just before OWN becomes visible and suspend
+ * right after that check (TPS=6, TBUS=1), leaving an owned frame unsent forever
+ * (issue #1). A poll demand while TX is running is ignored, so always issue it. */
+static void wake_tx_dma(void)
+{
+    __DSB();
+    ETH->DMASR = ETH_DMASR_TBUS;
+    ETH->DMATPDR = 0U;
+}
+
 static err_t output(struct netif *netif, struct pbuf *packet)
 {
     (void)netif;
     if (!link_mode) return ERR_IF;
     if (packet->tot_len > MAX_FRAME) return ERR_BUF;
     ETH_DMADescTypeDef *desc = eth.TxDesc;
-    if (desc->Status & ETH_DMATXDESC_OWN) return ERR_MEM;
+    if (desc->Status & ETH_DMATXDESC_OWN) {
+        wake_tx_dma(); /* Recover a frame stranded by an earlier missed wakeup. */
+        return ERR_MEM;
+    }
     uint8_t *dst = (uint8_t *)desc->Buffer1Addr;
     for (const struct pbuf *part = packet; part; part = part->next) {
         memcpy(dst, part->payload, part->len);
         dst += part->len;
     }
-    atomic_thread_fence(memory_order_seq_cst);
-    return HAL_ETH_TransmitFrame(&eth, packet->tot_len) == HAL_OK ? ERR_OK : ERR_MEM;
+    /* Complete the buffer writes before HAL publishes the descriptor. */
+    __DSB();
+    if (HAL_ETH_TransmitFrame(&eth, packet->tot_len) != HAL_OK) return ERR_MEM;
+    wake_tx_dma();
+    return ERR_OK;
 }
 
 void ethernetif_input(struct netif *netif)

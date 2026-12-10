@@ -1,10 +1,11 @@
 HOST_CC ?= cc
 LWIP := vendor/Middlewares/Third_Party/LwIP
 APP := placa-cliente/app.c placa-servidor/app.c
+APP_HEADERS := $(wildcard common/*.h) placa-servidor/led.h
 .PHONY: all test focused cache-test link-test wire-test firmware client server
 all: test firmware
 
-tests/build/test_tcp: tests/test_tcp.c $(APP) $(wildcard common/*.h) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
+tests/build/test_tcp: tests/test_tcp.c $(APP) $(APP_HEADERS) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
 	mkdir -p "$(@D)"
 	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror -Icommon -I"$(LWIP)/src/include" -I"$(LWIP)/system" tests/test_tcp.c placa-cliente/app.c placa-servidor/app.c -o "$@"
 
@@ -15,7 +16,7 @@ tests/build/test_phy: tests/test_phy.c common/lan8742.h common/stm32f7xx_hal_con
 	mkdir -p "$(@D)"
 	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror tests/test_phy.c -o "$@"
 
-tests/build/independent: tests/independent.c tests/test_tcp.c $(APP) $(wildcard common/*.h) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
+tests/build/independent: tests/independent.c tests/test_tcp.c $(APP) $(APP_HEADERS) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
 	mkdir -p "$(@D)"
 	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror -Icommon -I"$(LWIP)/src/include" -I"$(LWIP)/system" "$<" $(APP) -o "$@"
 
@@ -44,7 +45,7 @@ link-test: tests/build/test_link tests/build/link_extra
 
 LWIP_HOST_SRC := $(sort $(wildcard $(LWIP)/src/core/*.c $(LWIP)/src/core/ipv4/*.c $(LWIP)/src/netif/*.c))
 
-tests/build/test_lwip_wire: tests/wire/test_lwip_wire.c tests/wire/lwipopts.h $(APP) common/ethernetif.c tests/link_stubs/stm32f7xx_hal.h $(wildcard common/*.h) $(LWIP_HOST_SRC) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
+tests/build/test_lwip_wire: tests/wire/test_lwip_wire.c tests/wire/lwipopts.h $(APP) common/ethernetif.c tests/link_stubs/stm32f7xx_hal.h $(APP_HEADERS) $(LWIP_HOST_SRC) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
 	mkdir -p "$(@D)"
 	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror '-D__DSB()=((void)0)' -Itests/wire -Itests/link_stubs -Icommon -I"$(LWIP)/src/include" -I"$(LWIP)/system" tests/wire/test_lwip_wire.c $(APP) $(LWIP_HOST_SRC) -o "$@"
 

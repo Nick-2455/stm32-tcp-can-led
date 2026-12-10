@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../common/app.h"
+#include "../placa-servidor/led.h"
 #include "lwip/tcp.h"
 
 #define CHECK(test) do { if (!(test)) { \
@@ -15,6 +16,8 @@ static struct tcp_pcb *outbound;
 static tcp_accept_fn accept_fn;
 static tcp_connected_fn connected_fn;
 static uint32_t now;
+static bool led_on;
+static unsigned led_on_writes;
 static unsigned allocations, connects, closes, aborts, frees, recved, writes, outputs;
 static unsigned written;
 static uint8_t wire[64];
@@ -23,6 +26,11 @@ static bool no_memory, listen_error;
 const ip_addr_t ip_addr_any = {0};
 
 u32_t sys_now(void) { return now; }
+void board_led_set(bool on)
+{
+    led_on = on;
+    if (on) ++led_on_writes;
+}
 struct tcp_pcb *tcp_new(void)
 {
     if (no_memory) return NULL;
@@ -114,6 +122,7 @@ static void exchange(void)
 {
     uint8_t request[] = {0x54, 1, 0, 0, 0, 1};
     uint8_t reply[] = {0x54, 0x81, 0, 0, 0, 1};
+    now = UINT32_MAX - 200U; /* The LED timer crosses the tick wrap. */
     client_init(false);
     press(true);
     CHECK(connects == 1 && client_result == CLIENT_CONNECTING && client_sequence == 1);
@@ -122,9 +131,12 @@ static void exchange(void)
     accept_inbound();
     struct pbuf req = packet(wire, 6, NULL);
     CHECK(receive(&inbound, &req) == ERR_OK);
+    CHECK(!led_on && led_on_writes == 0 && server_accepted == 0);
+    now += 10;
     server_update(true);
     CHECK(server_accepted == 1 && server_rejected == 0 && written == 12);
     CHECK(!memcmp(wire + 6, reply, 6));
+    CHECK(led_on);
     struct pbuf res = packet(wire + 6, 6, NULL);
     CHECK(receive(outbound, &res) == ERR_OK);
     sample(true, true, 0);
@@ -132,6 +144,12 @@ static void exchange(void)
     CHECK(receive(&inbound, NULL) == ERR_OK);
     server_update(true);
     CHECK(closes == 2 && frees == 2 && recved == 12);
+    now += 199;
+    server_update(false);
+    CHECK(led_on);
+    ++now;
+    server_update(false);
+    CHECK(!led_on && server_accepted == 1 && server_rejected == 0 && written == 12);
 }
 static void stream(void)
 {
@@ -142,12 +160,29 @@ static void stream(void)
     CHECK(receive(&inbound, &first) == ERR_OK);
     server_update(true);
     CHECK(written == 0 && server_accepted == 0 && recved == 3 && frees == 1);
+    CHECK(!led_on && led_on_writes == 0);
     struct pbuf tail = packet(request + 5, 7, NULL);
     struct pbuf head = packet(request + 3, 2, &tail);
     CHECK(receive(&inbound, &head) == ERR_OK);
     server_update(true);
     CHECK(written == 12 && !memcmp(wire, reply, 12));
     CHECK(server_accepted == 2 && server_rejected == 0 && recved == 12 && frees == 2);
+    CHECK(led_on);
+    now += 150;
+    struct pbuf repeat = packet(request + 6, 6, NULL);
+    CHECK(receive(&inbound, &repeat) == ERR_OK);
+    server_update(true);
+    CHECK(led_on && server_accepted == 3 && server_rejected == 0);
+    CHECK(written == 18 && !memcmp(wire + 12, reply + 6, 6));
+    now += 50;
+    server_update(true);
+    CHECK(led_on); /* The original 200 ms deadline has passed. */
+    now += 149;
+    server_update(true);
+    CHECK(led_on);
+    now += 2;
+    server_update(true);
+    CHECK(!led_on && server_accepted == 3 && server_rejected == 0 && written == 18);
     client_init(false);
     press(true);
     connected();
@@ -158,7 +193,7 @@ static void stream(void)
     CHECK(client_result == CLIENT_WAITING && closes == 0);
     CHECK(receive(outbound, &rest) == ERR_OK);
     sample(true, true, 0);
-    CHECK(client_result == CLIENT_ACCEPTED && recved == 18 && frees == 4);
+    CHECK(client_result == CLIENT_ACCEPTED && recved == 24 && frees == 5);
 }
 static void malformed(void)
 {
@@ -170,11 +205,13 @@ static void malformed(void)
     server_update(true);
     CHECK(server_accepted == 0 && server_rejected == 2 && written == 12);
     CHECK(!memcmp(wire, expected, 12) && recved == 12 && frees == 1);
+    CHECK(!led_on && led_on_writes == 0);
     struct pbuf fragment = packet(bytes, 2, NULL);
     CHECK(receive(&inbound, &fragment) == ERR_OK);
     CHECK(receive(&inbound, NULL) == ERR_OK);
     server_update(true);
     CHECK(written == 12 && server_accepted == 0 && server_rejected == 2 && closes == 1);
+    CHECK(!led_on && led_on_writes == 0);
     client_init(false);
     press(true);
     connected();
@@ -233,6 +270,7 @@ static void reconnect(void)
     sample(false, true, 0);
     CHECK(client_result == CLIENT_NO_LINK && aborts == 3 && frees == 1);
     CHECK(server_accepted == 0 && server_rejected == 0 && recved == 0);
+    CHECK(!led_on && led_on_writes == 0);
     sample(true, true, 500);
     CHECK(connects == 2);
     press(true);

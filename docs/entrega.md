@@ -81,7 +81,7 @@ Reglas del cliente (`placa-cliente/app.c`):
 
 **LM3S2110 (prueba física pendiente).** Nodo CAN esclavo existente del laboratorio CanLed. Enciende o apaga su LED con ID `0x700`, DLC 1, datos `01`/`00`. Sus botones UP/DOWN generan el ID `0x34`, que **no** indica el estado del LED.
 
-## 5. Etapa CAN/LED (implementada y verificada offline)
+## 5. Etapa CAN/LED (implementada y probada en placa)
 
 CAN1 conserva el reloj HSI y funciona en modo normal a **250 kbit/s**: PCLK1 **54 MHz**, prescaler **12**, BS1 13, BS2 4 y SJW 1. Se comprueba PCLK1 al arrancar. Si el reloj no coincide o falla la inicialización de CAN, el servidor sigue atendiendo TCP.
 
@@ -98,10 +98,13 @@ Cada petición aceptada intenta encolar un cambio de estado. Se envían tramas d
 | `server_can_dropped` | Órdenes descartadas al llenarse la cola. |
 | `server_can_led_on` | Último estado ordenado con ACK (`0` al arrancar); no es una lectura del LED. |
 
-**Por comprobar en hardware:** identificar el transceptor y su alimentación, verificar la terminación de 120 Ω y probar la alternancia real del LED con el LM3S2110. Probar también que TCP sigue respondiendo sin shield o sin ACK.
+**Prueba en placa (2026-12-10):** 8 pulsaciones del cliente → `server_accepted` 8, `server_can_ok` 8, `server_can_failed` 0, `ESR` 0. Queda sin probar que TCP siga respondiendo sin shield o sin ACK (está cubierto solo por los tests de host).
+
+**Si CAN no responde** (`server_can_ok` no sube, `server_can_failed` sí, `ESR` con `LEC = 101` *bit dominant error* y RX siempre recesivo): desconectar y volver a conectar el micro USB de la placa servidor. En la prueba ocurrió tras varias reprogramaciones, falló igual con el firmware de `CanLed` y se resolvió solo con ese ciclo de alimentación. La causa exacta no está demostrada.
+
+**Al leer por SWD:** justo después de un reset, `can_ready` y `can_pclk_hz` pueden leerse en `0` porque la inicialización aún no ha terminado; espera unos segundos.
 
 ## 6. Pendiente, en orden
 
 1. Resolver el `TIMEOUT` en hardware (issue #1; guía en `docs/depuracion.md`).
 2. Integrar el segundo cliente (`docs/cliente-adicional.md`).
-3. Probar físicamente el bus CAN y el LED remoto (sección 5).

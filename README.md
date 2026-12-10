@@ -53,4 +53,6 @@ TCP is a byte stream. Each frame is exactly six bytes; there is no delimiter or 
 
 Example: `54 01 00 00 00 01` → `54 81 00 00 00 01`. A complete frame with the wrong magic or request opcode returns `BAD_REQUEST` with the same four sequence bytes, e.g. `53 01 00 00 00 02` → `54 82 00 00 00 02`. The server retains partial frames between reads, consumes coalesced frames in order, and discards an incomplete final frame on EOF without sending an acknowledgment. There is no attempt to resynchronize a misaligned stream. The client writes one frame per connection and requires one matching reply, then closes. A wrong sequence, magic or reply opcode cannot produce `ACCEPTED`.
 
+Spanish delivery docs: [architecture, protocol and wiring](docs/entrega.md), [timeout debugging guide](docs/depuracion.md) and [additional client guide](docs/cliente-adicional.md).
+
 See [classroom checks](docs/classroom-tests.md) for hardware validation and [vendor provenance](docs/vendor-provenance.md) for dependency and license locations.

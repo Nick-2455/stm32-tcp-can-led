@@ -2,7 +2,7 @@ HOST_CC ?= cc
 LWIP := vendor/Middlewares/Third_Party/LwIP
 APP := placa-cliente/app.c placa-servidor/app.c
 APP_HEADERS := $(wildcard common/*.h) placa-servidor/led.h placa-servidor/can_led.h
-.PHONY: all test focused cache-test link-test wire-test firmware client server
+.PHONY: all test focused proximity-test cache-test link-test wire-test firmware client server
 all: test firmware
 
 tests/build/test_tcp: tests/test_tcp.c $(APP) $(APP_HEADERS) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
@@ -19,6 +19,13 @@ tests/build/test_phy: tests/test_phy.c common/lan8742.h common/stm32f7xx_hal_con
 tests/build/independent: tests/independent.c tests/test_tcp.c $(APP) $(APP_HEADERS) $(shell find $(LWIP)/src/include $(LWIP)/system -type f)
 	mkdir -p "$(@D)"
 	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror -Icommon -I"$(LWIP)/src/include" -I"$(LWIP)/system" "$<" $(APP) -o "$@"
+
+tests/build/test_proximity: tests/test_proximity.c placa-cliente/proximity.h common/app.h
+	mkdir -p "$(@D)"
+	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror -Icommon -Iplaca-cliente "$<" -o "$@"
+
+proximity-test: tests/build/test_proximity
+	./tests/build/test_proximity
 
 tests/build/test_cache: tests/test_cache.c common/cache.h
 	mkdir -p "$(@D)"
@@ -53,7 +60,7 @@ wire-test: tests/build/test_lwip_wire
 	./tests/build/test_lwip_wire client
 	./tests/build/test_lwip_wire server
 
-test: focused cache-test link-test wire-test tests/build/test_phy tests/build/independent tests/build/cache_repeat
+test: focused proximity-test cache-test link-test wire-test tests/build/test_phy tests/build/independent tests/build/cache_repeat
 	./tests/build/cache_repeat
 	./tests/build/test_phy
 	./tests/build/independent retry-fin

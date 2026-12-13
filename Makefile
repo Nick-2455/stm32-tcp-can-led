@@ -9,7 +9,7 @@ HOST_FLAGS := -std=c11 -Wall -Wextra -Werror -DLWIP_DONT_PROVIDE_BYTEORDER_FUNCT
 LWIP_HOST_SRC := $(sort $(wildcard $(LWIP)/src/core/*.c $(LWIP)/src/core/ipv4/*.c) $(LWIP)/src/netif/ethernet.c)
 DEPS := $(APP) $(addprefix placa-cliente/,$(SHARED_HEADERS)) placa-servidor/Core/Inc/can_led.h
 
-.PHONY: all test shared focused independent wire-test firmware $(BOARDS)
+.PHONY: all test shared focused independent proximity-test wire-test firmware $(BOARDS)
 all: test firmware
 
 shared:
@@ -30,6 +30,13 @@ tests/build/test_lwip_wire: tests/wire/test_lwip_wire.c tests/wire/lwipopts.h $(
 	"$(HOST_CC)" $(subst -Iplaca-cliente/LWIP/Target,-Itests/wire -Iplaca-cliente/LWIP/Target,$(HOST_FLAGS)) \
 	  tests/wire/test_lwip_wire.c $(APP) $(LWIP_HOST_SRC) -o $@
 
+tests/build/test_proximity: tests/test_proximity.c placa-cliente/Core/Inc/proximity.h placa-cliente/Core/Inc/app.h
+	@mkdir -p $(@D)
+	"$(HOST_CC)" -std=c11 -Wall -Wextra -Werror -Iplaca-cliente/Core/Inc $< -o $@
+
+proximity-test: tests/build/test_proximity
+	./$<
+
 focused: tests/build/test_tcp tests/run_tcp.py
 	python3 -B tests/run_tcp.py $<
 
@@ -42,7 +49,7 @@ wire-test: tests/build/test_lwip_wire
 	./$< client
 	./$< server
 
-test: shared focused independent wire-test
+test: shared focused proximity-test independent wire-test
 
 firmware: $(BOARDS)
 $(BOARDS):

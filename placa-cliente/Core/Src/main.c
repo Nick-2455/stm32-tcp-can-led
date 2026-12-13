@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include "stm32f769i_discovery.h"
 #include "app.h"
+#include "proximity.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -34,7 +35,12 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+/* HC-SR04: Trig on D1 = PC6, Echo on D2 = PJ1 through a 1k/2k divider. */
+#define TRIG_PORT GPIOC
+#define TRIG_PIN GPIO_PIN_6
+#define ECHO_PORT GPIOJ
+#define ECHO_PIN GPIO_PIN_1
+#define ECHO_START_US 10000U /* sensor absent or unwired: give up */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -53,6 +59,11 @@ static const char *const result_name[] = {
   "IDLE", "CONNECTING", "WAITING", "ACCEPTED", "REJECTED",
   "PROTOCOL_ERROR", "NO_LINK", "TIMEOUT", "TCP_ERROR"
 };
+static struct proximity proximity;
+static uint32_t last_trigger;
+static bool near;
+/* Exposed over SWD for physical tests. */
+volatile uint32_t client_echo_us, client_proximity_events;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -63,6 +74,8 @@ static void MX_I2C4_Init(void);
 static void MX_USART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
 static bool button_pressed(void);
+static bool request_pressed(void);
+static void sensor_init(void);
 static void report_changes(void);
 /* USER CODE END PFP */
 
@@ -72,6 +85,62 @@ static bool button_pressed(void)
 {
   /* The USER button is active high; this BSP defines PB_SET as 0. */
   return BSP_PB_GetState(BUTTON_USER) == GPIO_PIN_SET;
+}
+
+static bool echo_high(void)
+{
+  return HAL_GPIO_ReadPin(ECHO_PORT, ECHO_PIN) == GPIO_PIN_SET;
+}
+
+/* Bounded busy-wait: at most ~11 ms when the sensor is missing, ~1.6 ms otherwise. */
+static uint32_t measure_echo_us(void)
+{
+  HAL_GPIO_WritePin(TRIG_PORT, TRIG_PIN, GPIO_PIN_SET);
+  TIM2->CNT = 0U;
+  while (TIM2->CNT < 10U) {}
+  HAL_GPIO_WritePin(TRIG_PORT, TRIG_PIN, GPIO_PIN_RESET);
+
+  TIM2->CNT = 0U;
+  while (!echo_high())
+    if (TIM2->CNT >= ECHO_START_US) return 0U;
+  TIM2->CNT = 0U;
+  while (echo_high())
+    if (TIM2->CNT > PROXIMITY_MAX_US) return PROXIMITY_MAX_US + 1U;
+  return TIM2->CNT;
+}
+
+/* The proximity sensor acts as a second USER button. */
+static bool request_pressed(void)
+{
+  uint32_t now = HAL_GetTick();
+  if (now - last_trigger >= PROXIMITY_PERIOD_MS) {
+    last_trigger = now;
+    client_echo_us = measure_echo_us();
+    near = proximity_is_near(client_echo_us);
+  }
+  bool pulse = proximity_update(&proximity, near, now);
+  client_proximity_events = proximity.events;
+  return button_pressed() || pulse;
+}
+
+static void sensor_init(void)
+{
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+  __HAL_RCC_GPIOJ_CLK_ENABLE();
+  __HAL_RCC_TIM2_CLK_ENABLE();
+  bool divided = (RCC->CFGR & RCC_CFGR_PPRE1) != RCC_CFGR_PPRE1_DIV1;
+  TIM2->PSC = proximity_tim_prescaler(HAL_RCC_GetPCLK1Freq(), divided);
+  TIM2->ARR = 0xFFFFFFFFU;
+  TIM2->EGR = TIM_EGR_UG;
+  TIM2->CR1 = TIM_CR1_CEN;
+
+  GPIO_InitTypeDef gpio = { .Pin = TRIG_PIN, .Mode = GPIO_MODE_OUTPUT_PP, .Pull = GPIO_NOPULL };
+  HAL_GPIO_Init(TRIG_PORT, &gpio);
+  HAL_GPIO_WritePin(TRIG_PORT, TRIG_PIN, GPIO_PIN_RESET);
+  gpio = (GPIO_InitTypeDef){ .Pin = ECHO_PIN, .Mode = GPIO_MODE_INPUT, .Pull = GPIO_PULLDOWN };
+  HAL_GPIO_Init(ECHO_PORT, &gpio);
+  proximity_init(&proximity);
+  last_trigger = HAL_GetTick() - PROXIMITY_PERIOD_MS;
 }
 
 static void report_changes(void)
@@ -88,6 +157,13 @@ static void report_changes(void)
     last_result = result;
     printf("Cliente: secuencia %lu -> %s\r\n", (unsigned long)client_sequence,
            result_name[result]);
+  }
+  static uint32_t last_events;
+  uint32_t events = client_proximity_events;
+  if (events != last_events) {
+    last_events = events;
+    printf("Proximidad: deteccion %lu (eco %lu us)\r\n", (unsigned long)events,
+           (unsigned long)client_echo_us);
   }
 }
 /* USER CODE END 0 */
@@ -130,6 +206,7 @@ int main(void)
   /* USER CODE BEGIN 2 */
   setvbuf(stdout, NULL, _IONBF, 0);
   BSP_PB_Init(BUTTON_USER, BUTTON_MODE_GPIO);
+  sensor_init();
   client_init(button_pressed());
   printf("\r\nplaca-cliente 192.168.77.1 -> 192.168.77.2:%u (REV_ID 0x%04lX)\r\n",
          APP_PORT, (unsigned long)HAL_GetREVID());
@@ -143,7 +220,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     MX_LWIP_Process();
-    client_update(netif_is_link_up(&gnetif), button_pressed());
+    client_update(netif_is_link_up(&gnetif), request_pressed());
     report_changes();
   }
   /* USER CODE END 3 */

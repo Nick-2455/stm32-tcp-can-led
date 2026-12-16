@@ -16,7 +16,7 @@ MCU := -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard
 INCLUDES := -I$(SHARED) -I$(HAL)/Inc -I$(CMSIS)/Include -I$(CMSIS)/Device/ST/STM32F7xx/Include \
             -I$(LWIP)/src/include -I$(LWIP)/system
 FLAGS := $(MCU) -std=c11 -DUSE_HAL_DRIVER -DSTM32F769xx $(INCLUDES) -Og -g -Wall -Wextra \
-         -ffunction-sections -fdata-sections -MMD -MP
+         -ffunction-sections -fdata-sections -MMD -MP $(EXTRA_FLAGS)
 
 HAL_OBJECTS := $(notdir $(patsubst %.c,%.o,$(wildcard $(HAL)/Src/*.c)))
 LWIP_DIRS := $(addprefix $(LWIP)/src/,core core/ipv4 netif)
@@ -24,13 +24,17 @@ LWIP_OBJECTS := $(notdir $(patsubst %.c,%.o,$(foreach dir,$(LWIP_DIRS),$(wildcar
 OBJECTS := $(addprefix build/,main.o app.o board.o ethernetif.o system_stm32f7xx.o startup_stm32f769xx.o $(HAL_OBJECTS) $(LWIP_OBJECTS))
 vpath %.c $(SHARED) $(VENDOR)/Src $(HAL)/Src $(LWIP_DIRS)
 
-.PHONY: firmware map-check
+.PHONY: firmware map-check FORCE
 firmware: $(IMAGE).bin $(IMAGE).hex map-check
 
-build/%.o: %.c $(SHARED)/firmware.mk | build
+# Rewritten only when FLAGS change, so `make CLIENT_OCTET=3` rebuilds everything.
+build/flags.stamp: FORCE | build
+	@echo '$(FLAGS)' | cmp -s - $@ || echo '$(FLAGS)' > $@
+
+build/%.o: %.c $(SHARED)/firmware.mk build/flags.stamp | build
 	@"$(ARM_CC)" $(FLAGS) -c "$<" -o "$@"
 
-build/startup_stm32f769xx.o: $(VENDOR)/startup/startup_stm32f769xx.s $(SHARED)/firmware.mk | build
+build/startup_stm32f769xx.o: $(VENDOR)/startup/startup_stm32f769xx.s $(SHARED)/firmware.mk build/flags.stamp | build
 	@"$(ARM_CC)" $(MCU) -x assembler-with-cpp -c "$<" -o "$@"
 
 build/%.elf build/%.map: $(OBJECTS) $(LINKER) $(SHARED)/firmware.mk

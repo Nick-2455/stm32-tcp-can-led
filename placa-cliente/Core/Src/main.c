@@ -30,6 +30,17 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
+/* ==========================================================================
+ * Autoría del código de usuario de este archivo
+ *   [BOTÓN]  Parte 1 · Cliente TCP del botón USER (Nicolás): protocolo,
+ *            antirrebote, cliente lwIP y máquina de estados.
+ *   [SENSOR] Parte 2 · Sensor HC-SR04 (Richie), añadido después sobre el
+ *            mismo cliente. Entra como un "botón virtual" en
+ *            entrada_actualizar(); también usa TIM2 y los pines TRIG/ECHO
+ *            configurados en el .ioc.
+ * ======================================================================== */
+
+/* [BOTÓN] Estados de la máquina y resultado de cada petición */
 typedef enum {st_PANIC = 0, st_REPOSO, st_CONECTANDO, st_ENVIANDO, st_ESPERANDO, st_CERRANDO} stateMachine_t;
 
 /* Resultado de la última petición (visible por UART y SWD) */
@@ -38,6 +49,7 @@ typedef enum {
   CLIENT_PROTOCOL_ERROR, CLIENT_TIMEOUT, CLIENT_TCP_ERROR
 } clientStatus_t;
 
+/* [SENSOR] ------------------------------------------------------------- */
 /* Sensor HC-SR04: un objeto que entra a 2-20 cm equivale a una pulsación */
 typedef struct {
   uint8_t armado;
@@ -51,6 +63,7 @@ typedef struct {
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+/* [BOTÓN] ---------------------------------------------------------------- */
 /* Protocolo TCP: trama fija de 6 bytes [magic][tipo][secuencia 32 bits big-endian] */
 #define APP_PORT            5000U
 #define APP_FRAME_SIZE      6U
@@ -63,6 +76,7 @@ typedef struct {
 #define APP_RESPONSE_MS     2000U
 #define APP_CLOSE_MS        2000U
 
+/* [SENSOR] ------------------------------------------------------------- */
 /* HC-SR04 (58 us por cm, ida y vuelta); TIM2 cuenta en microsegundos */
 #define PROX_MIN_US         116U    /* ~2 cm */
 #define PROX_MAX_US         1160U   /* ~20 cm */
@@ -86,10 +100,11 @@ TIM_HandleTypeDef htim2;
 UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
+/* [BOTÓN] ---------------------------------------------------------------- */
 /* Diagnóstico (también visible por SWD) */
 volatile clientStatus_t client_result = CLIENT_IDLE;
 volatile uint32_t client_sequence;
-volatile uint32_t client_echo_us, client_proximity_events;
+volatile uint32_t client_echo_us, client_proximity_events; /* [SENSOR] */
 
 /* Conexión TCP y eventos que fijan los callbacks de lwIP */
 static struct tcp_pcb *conexion;
@@ -100,9 +115,11 @@ static uint8_t evConectado, evError, evCerradoRemoto, evProtocolo;
 static uint32_t faseDesde;
 
 /* Entrada: botón USER + sensor, con antirrebote */
+/* [SENSOR] estado del sensor */
 static sensorProx_t sensor;
 static uint8_t cerca;
 static uint32_t ultimoDisparo;
+/* [BOTÓN] antirrebote */
 static uint8_t entradaEstable, entradaCandidata;
 static uint32_t candidataDesde;
 static uint8_t pulsacion;
@@ -120,8 +137,8 @@ static void MX_TIM2_Init(void);
 static void MX_I2C4_Init(void);
 /* USER CODE BEGIN PFP */
 static uint8_t boton_pulsado(void);
-static uint32_t medir_eco_us(void);
-static uint8_t sensor_actualizar(uint8_t esCerca, uint32_t ahora);
+static uint32_t medir_eco_us(void); /* [SENSOR] */
+static uint8_t sensor_actualizar(uint8_t esCerca, uint32_t ahora); /* [SENSOR] */
 static void entrada_actualizar(void);
 static uint8_t cliente_conectar(void);
 static void cliente_abortar(clientStatus_t estado);
@@ -141,6 +158,7 @@ void Run_StateMachine(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* [BOTÓN] ================================================================ */
 /* printf() por USART1 (VCP del ST-LINK, 115200 8N1); SWO no está disponible en esta placa */
 int _write(int fd, char *ptr, int len)
 {
@@ -150,12 +168,15 @@ int _write(int fd, char *ptr, int len)
 }
 
 /* ------------------------------- Entradas ---------------------------------*/
+/* [BOTÓN] lectura del botón USER */
 static uint8_t boton_pulsado(void)
 {
   /* En este BSP PB_SET vale 0; BSP_PB_GetState() devuelve el nivel del pin (activo en alto) */
   return BSP_PB_GetState(BUTTON_USER) == (uint32_t)GPIO_PIN_SET;
 }
 
+/* [SENSOR] =============================================================== */
+/* [SENSOR] medir_eco_us() y sensor_actualizar(): añadidos con el HC-SR04 */
 /* Espera acotada: ~11 ms como máximo si el sensor falta, ~1,2 ms con un objeto cerca */
 static uint32_t medir_eco_us(void)
 {
@@ -218,18 +239,22 @@ static uint8_t sensor_actualizar(uint8_t esCerca, uint32_t ahora)
   return sensor.pulsando;
 }
 
+/* [BOTÓN] ================================================================ */
+/* [BOTÓN] antirrebote de 50 ms. El sensor se añadió después en las líneas
+ * marcadas [SENSOR]; sin él sería: uint8_t nivel = boton_pulsado(); */
 /* Antirrebote de botón + sensor; un flanco de subida estable genera una pulsación */
 static void entrada_actualizar(void)
 {
   uint32_t ahora = HAL_GetTick();
+  /* [SENSOR] mide el eco cada 65 ms */
   if ((ahora - ultimoDisparo) >= PROX_PERIOD_MS)
   {
     ultimoDisparo = ahora;
     client_echo_us = medir_eco_us();
     cerca = client_echo_us >= PROX_MIN_US && client_echo_us <= PROX_MAX_US;
   }
-  uint8_t nivel = boton_pulsado() | sensor_actualizar(cerca, ahora);
-  client_proximity_events = sensor.eventos;
+  uint8_t nivel = boton_pulsado() | sensor_actualizar(cerca, ahora); /* [SENSOR] OR con el botón virtual */
+  client_proximity_events = sensor.eventos; /* [SENSOR] */
 
   if (nivel != entradaCandidata)
   {
@@ -246,6 +271,7 @@ static void entrada_actualizar(void)
   }
 }
 
+/* [BOTÓN] ================================================================ */
 /* ------------------------------ Cliente TCP -------------------------------*/
 static void cliente_resultado(clientStatus_t estado)
 {
@@ -363,6 +389,7 @@ static void cliente_err(void *arg, err_t err)
   evError = 1;
 }
 
+/* [BOTÓN] ================================================================ */
 /* ------------------ Máquina de estados (patrón 3_C_M7) --------------------*/
 stateMachine_t fcn_REPOSO(void)
 {
@@ -601,13 +628,16 @@ int main(void)
   MX_I2C4_Init();
   MX_LWIP_Init();
   /* USER CODE BEGIN 2 */
+  /* [BOTÓN] */
   BSP_PB_Init(BUTTON_USER, BUTTON_MODE_GPIO);
+  /* [SENSOR] arranca TIM2 (1 us por cuenta) y arma el sensor */
   if (HAL_TIM_Base_Start(&htim2) != HAL_OK)
   {
     Error_Handler();
   }
   sensor.armado = 1;
   ultimoDisparo = HAL_GetTick() - PROX_PERIOD_MS;
+  /* [BOTÓN] estado inicial del antirrebote y mensaje de arranque */
   entradaEstable = entradaCandidata = boton_pulsado();
   candidataDesde = HAL_GetTick();
   printf("\r\nCliente 192.168.77.1 (MAC 02:00:00:00:77:01) -> 192.168.77.2:%u\r\n", APP_PORT);
@@ -620,6 +650,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    /* [BOTÓN] superloop: red -> entradas -> máquina de estados */
     MX_LWIP_Process();
     entrada_actualizar();
     Run_StateMachine();

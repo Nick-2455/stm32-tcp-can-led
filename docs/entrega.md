@@ -1,15 +1,12 @@
 # Entrega del proyecto: botón → TCP → CAN → LED
 
-Documento para explicar el proyecto y repartir trabajo. Cada sección distingue
-**Implementado**, **Pendiente** y **Propuesta** (diseño aún no acordado).
-
-Base de comunicación TCP: rama `feat/tcp-client-server`, commit `e192f97` (2026-12-10). El destello local de LD1 se añadió en `feat/server-led`.
+Documento para explicar el proyecto y repartir trabajo. Cada sección distingue **Implementado**, **Pendiente** y **Propuesta**.
 
 ## 1. Arquitectura
 
 ```mermaid
 flowchart LR
-    BTN["Botón USER (PA0)"] --> C
+    BTN["Botón USER (PA0) / HC-SR04"] --> C
     subgraph C["Placa cliente · STM32F769I-DISCO<br/>192.168.77.1"]
     end
     R["Cliente de Richie (propuesta)<br/>192.168.77.3"]
@@ -19,21 +16,28 @@ flowchart LR
     subgraph S["Placa servidor · STM32F769I-DISCO<br/>192.168.77.2"]
         LD1["LD1 rojo · destello de 200 ms al aceptar"]
     end
-    S -. "CAN1 250 kbit/s · ID 0x700 (prueba física pendiente)" .-> N["Nodo LM3S2110<br/>LED remoto"]
+    S -- "CAN1 250 kbit/s · ID 0x700" --> N["Nodo LM3S2110<br/>LED remoto"]
 ```
-
-Versión visual en español: `design/stm32-tcp-flow/01-flow.html` (fuera de este repo).
 
 | Etapa | Estado |
 | --- | --- |
-| Botón → cliente → TCP → servidor valida → respuesta | **Implementado.** Pasa todas las pruebas offline, incluida la pila lwIP real (`make test`). En hardware el servidor recibe y acepta la petición, pero el cliente termina en `TIMEOUT` (issue #1). |
-| Servidor → LD1 rojo local | **Implementado.** Cada petición válida activa un destello de 200 ms. Verificado en pruebas offline; falta probarlo en la placa. |
-| Segundo cliente (Richie) | **Pendiente.** Contrato propuesto en `docs/cliente-adicional.md`. |
-| Servidor → CAN → LED en LM3S2110 | **Implementado y verificado offline.** Falta la prueba física con el shield, el bus y el LM3S2110 (sección 5). |
+| Botón → cliente → TCP → servidor valida → respuesta | **Implementado** en los proyectos CubeMX. Compila sin avisos; falta repetir la prueba en placa con el nuevo driver de Ethernet (HAL 1.17). |
+| Servidor → LD1 rojo local | **Implementado** con `BSP_LED_On/Off(LED1)`. Falta probarlo en placa. |
+| Servidor → CAN → LED en LM3S2110 | **Implementado.** La versión anterior (`legacy/`) se probó en placa el 2026-12-10 (8 de 8 tramas con ACK); la versión CubeMX, con el nuevo bit timing, falta probarla. |
+| Segundo cliente (Richie) | **Pendiente.** Contrato en `docs/cliente-adicional.md`. |
 
-## 2. Contrato de mensajes (implementado)
+## 2. Estructura según las reglas de la asignatura
 
-Definido en `common/app.h`. Una conexión TCP por evento, puerto **5000**, trama fija de **6 bytes**.
+- Un `.ioc` por placa (`placa-servidor/placa-servidor.ioc`, `placa-cliente/placa-cliente.ioc`), generado con STM32CubeMX 6.18.1 y FW_F7 V1.17.4.
+- Toda la lógica dentro de los bloques `USER CODE` de `Core/Src/main.c`. Solo hay código de usuario adicional en `stm32f7xx_hal_msp.c` (pull-up de RX en Loopback) y en `main.h` (`CAN_LOOPBACK`).
+- `MX_LWIP_Process()` se llama en el `while (1)`.
+- `printf` por USART1 (115200 8N1); no se usa SWO ni ITM.
+- Máquinas de estados con el patrón de `3_C_M7` (`stateMachine_t`, `st_PANIC`, `fcn_*`, `last_st`, `Run_StateMachine`).
+- LED y pulsador con el BSP; CAN y TCP solo con las funciones HAL y lwIP de las presentaciones, salvo las excepciones de la sección 6.
+
+## 3. Contrato de mensajes (implementado)
+
+Una conexión TCP por evento, puerto **5000**, trama fija de **6 bytes**.
 
 | Byte | Campo | Valor |
 | --- | --- | --- |
@@ -43,68 +47,52 @@ Definido en `common/app.h`. Una conexión TCP por evento, puerto **5000**, trama
 
 Ejemplo: petición `54 01 00 00 00 11` → respuesta `54 81 00 00 00 11`.
 
-Reglas del servidor (`placa-servidor/app.c`):
+Servidor:
 
-- Valida solo los bytes 0–1. Si son válidos, cambia el byte 1 a `0x81`; si no, responde `54 82` en los bytes 0–1. En ambos casos devuelve los bytes 2–5 tal como llegaron.
-- Al aceptar una petición, enciende su LD1 rojo durante 200 ms y encola una orden CAN sin bloquear. Otra aceptación reinicia el plazo de LD1. `BAD_REQUEST` no enciende el LED, no prolonga el destello ni encola una orden.
-- Atiende **una conexión a la vez**: si llega otra mientras hay una abierta, la rechaza (`ERR_MEM`).
-- Cierra una conexión inactiva a los 5000 ms y lleva los contadores `server_accepted` y `server_rejected`.
+- Valida solo los bytes 0–1. Si son válidos, cambia el byte 1 a `0x81`; si no, responde `54 82`. En ambos casos devuelve los bytes 2–5 tal como llegaron.
+- Al aceptar, enciende LD1 durante 200 ms y encola una orden CAN. `BAD_REQUEST` no hace ninguna de las dos cosas.
+- Atiende una conexión a la vez y aborta una conexión que pasa 5 s sin datos.
 
-Reglas del cliente (`placa-cliente/app.c`):
+Cliente:
 
-- El botón tiene antirrebote de 50 ms. Cada pulsación válida abre una conexión y envía una trama con la secuencia incrementada.
+- Antirrebote de 50 ms. Cada pulsación válida abre una conexión y envía una trama con la secuencia incrementada.
 - Tiempos límite: 3000 ms para conectar y 2000 ms para recibir la respuesta.
-- Comprueba magic, tipo y que la secuencia de la respuesta coincida con la enviada.
-- Resultados: `IDLE 0`, `CONNECTING 1`, `WAITING 2`, `ACCEPTED 3`, `REJECTED 4`, `PROTOCOL_ERROR 5`, `NO_LINK 6`, `TIMEOUT 7`, `TCP_ERROR 8`.
+- Comprueba magic, tipo y secuencia.
+- Resultados: `IDLE 0`, `CONNECTING 1`, `WAITING 2`, `ACCEPTED 3`, `REJECTED 4`, `PROTOCOL_ERROR 5`, `TIMEOUT 6`, `TCP_ERROR 7`.
 
-**Significado de `0x81`:** la petición tenía el formato correcto. El servidor inicia el destello local al validarla; `0x81` no confirma el estado físico de LD1 ni la ejecución en el nodo CAN (sección 5).
-
-## 3. Conexiones
+## 4. Conexiones
 
 | Enlace | Detalle |
 | --- | --- |
 | Ethernet | RJ45 de cada placa → cable directo o switch aislado. IP estática /24, sin gateway ni DHCP. |
 | Direcciones | cliente `192.168.77.1`, MAC `02:00:00:00:77:01` · servidor `192.168.77.2`, MAC `02:00:00:00:77:02` |
-| PHY | LAN8742A en RMII (PA1/PA2/PA7, PC1/PC4/PC5, PG11/PG13/PG14, AF11) |
-| Botón | PA0, botón azul USER del cliente, activo en alto |
-| LED local del servidor | LD1 rojo, PJ13, activo en alto (UM2033) |
-| Programación | ST-LINK por USB de cada placa (`STM32_Programmer_CLI`, ver `docs/classroom-tests.md`) |
-| CAN (prueba física pendiente) | servidor CAN1: PB8 RX / PB9 TX (AF9) → transceptor del shield → bus con terminación → LM3S2110 |
+| PHY | LAN8742A en RMII (PA1/PA2/PA7, PC1/PC4/PC5, PG11/PG13/PG14) |
+| Botón | PA0, botón azul USER del cliente |
+| HC-SR04 (opcional) | Trig PC6 (D1), Echo PJ1 (D2) con divisor 1k/2k |
+| LED local del servidor | LD1 rojo, PJ13 |
+| UART de depuración | USART1 PA9/PA10 → COM virtual del ST-LINK |
+| CAN | servidor CAN1: PB8 RX / PB9 TX (AF9) → transceptor del shield → bus con terminación → LM3S2110 |
 
-## 4. Qué hace cada placa
+## 5. Etapa CAN/LED
 
-**Cliente.** Detecta la pulsación, abre la conexión TCP, envía la petición, espera la respuesta y guarda el resultado. No tiene LEDs propios.
+CAN1 funciona en modo Normal a **250 kbit/s** con APB1 = **54 MHz** (HSE 25 MHz): Prescaler **12**, BS1 **15**, BS2 **2**, SJW **1** (18 tq, muestreo 88,9 %), como en `6_CAN_CM7`. Si CAN no arranca, el servidor sigue atendiendo TCP.
 
-**Servidor.** Escucha en el puerto 5000, valida la trama, responde y lleva contadores. LD1 arranca apagado y destella al aceptar una petición. La orden para alternar el LED remoto se procesa por CAN en paralelo a TCP.
+Cada petición aceptada encola un cambio de estado (máximo cuatro pendientes). Se envían tramas de datos estándar con ID `0x700`, DLC 1 y dato `01` (encender) o `00` (apagar) cuando `HAL_CAN_GetTxMailboxesFreeLevel() > 0`. Si en 100 ms no hay buzón libre, la orden se descarta. El estado ordenado cambia al entregar la trama al buzón; no confirma que el LM3S2110 la ejecutara.
 
-**Común a ambas.** Firmware bare-metal con lwIP 2.0.3 en modo raw API (`NO_SYS`). Memoria en SRAM1 (`0x20020000`, 368 KB) para que el DMA de Ethernet pueda acceder a ella. Cachés desactivadas. Consulta periódica del enlace del PHY.
+Para probar sin bus, `#define CAN_LOOPBACK 1` en `placa-servidor/Core/Inc/main.h`: Prescaler 27, BS1 6, BS2 1, pull-up en RX y recepción de las propias tramas por polling.
 
-**LM3S2110 (prueba física pendiente).** Nodo CAN esclavo existente del laboratorio CanLed. Enciende o apaga su LED con ID `0x700`, DLC 1, datos `01`/`00`. Sus botones UP/DOWN generan el ID `0x34`, que **no** indica el estado del LED.
+**Respuesta TCP sin cambios:** `0x81` significa únicamente que la trama era válida.
 
-## 5. Etapa CAN/LED (implementada y probada en placa)
+**Si CAN no responde** con el shield conectado: desconecta y vuelve a conectar el micro USB de la placa servidor. En la prueba de 2026-12-10 solo eso lo resolvió; la causa exacta no está demostrada.
 
-CAN1 conserva el reloj HSI y funciona en modo normal a **250 kbit/s**: PCLK1 **54 MHz**, prescaler **12**, BS1 13, BS2 4 y SJW 1. Se comprueba PCLK1 al arrancar. Si el reloj no coincide o falla la inicialización de CAN, el servidor sigue atendiendo TCP.
+## 6. Excepciones al material del curso
 
-Cada petición aceptada intenta encolar un cambio de estado. Se envían tramas de datos estándar con ID `0x700`, DLC 1 y un byte `01` (encender) o `00` (apagar). Hay una trama en curso y hasta cuatro cambios pendientes. Si la cola está llena, se descarta la nueva orden sin cambiar la respuesta TCP. El servidor consulta el buzón sin bloquear; si no termina en 100 ms, solicita su cancelación. Solo confirma el nuevo estado ordenado al leer `RQCP` y `TXOK` del mismo buzón. Eso indica un ACK en el bus, no que el LM3S2110 haya ejecutado la orden.
+- **HC-SR04** en el cliente: usa TIM2 con `HAL_TIM_Base_Start()` y `__HAL_TIM_SET/GET_COUNTER()`, y una espera activa acotada (~11 ms sin sensor). Se mantiene por decisión del equipo.
+- **`HAL_GetTick()`** para temporizar el LED, el antirrebote y los tiempos límite.
+- **BSP del pulsador:** en FW_F7 V1.17.4 `PB_SET` vale `0`, así que comparar `BSP_PB_GetState(BUTTON_USER) == PB_SET` invertiría la lógica; el código compara con `GPIO_PIN_SET`.
+- **Sección `.eth_desc` en el linker** para los descriptores de Ethernet que declara el `ethernetif.c` generado.
 
-**Respuesta TCP sin cambios:** `0x81` significa únicamente que la trama era válida. Por decisión del usuario no se implementan `0x83` (`CAN_SENT`), `0x84` (`EXECUTED`) ni `0x85` (`CAN_ERROR`). El cliente no recibe diagnósticos CAN.
+## 7. Pendiente, en orden
 
-| Diagnóstico por SWD | Significado |
-| --- | --- |
-| `can_pclk_hz`, `can_ready` | PCLK1 medido en Hz y disponibilidad de CAN tras el arranque (`0` o `1`). |
-| `server_can_queued` | Tramas entregadas a un buzón de transmisión. |
-| `server_can_ok` | Tramas reconocidas por el bus. |
-| `server_can_failed` | Órdenes no enviadas al buzón, completadas sin `TXOK` o canceladas por superar el plazo. |
-| `server_can_dropped` | Órdenes descartadas al llenarse la cola. |
-| `server_can_led_on` | Último estado ordenado con ACK (`0` al arrancar); no es una lectura del LED. |
-
-**Prueba en placa (2026-12-10):** 8 pulsaciones del cliente → `server_accepted` 8, `server_can_ok` 8, `server_can_failed` 0, `ESR` 0. Queda sin probar que TCP siga respondiendo sin shield o sin ACK (está cubierto solo por los tests de host).
-
-**Si CAN no responde** (`server_can_ok` no sube, `server_can_failed` sí, `ESR` con `LEC = 101` *bit dominant error* y RX siempre recesivo): desconectar y volver a conectar el micro USB de la placa servidor. En la prueba ocurrió tras varias reprogramaciones, falló igual con el firmware de `CanLed` y se resolvió solo con ese ciclo de alimentación. La causa exacta no está demostrada.
-
-**Al leer por SWD:** justo después de un reset, `can_ready` y `can_pclk_hz` pueden leerse en `0` porque la inicialización aún no ha terminado; espera unos segundos.
-
-## 6. Pendiente, en orden
-
-1. Resolver el `TIMEOUT` en hardware (issue #1; guía en `docs/depuracion.md`).
+1. Probar en placa la versión CubeMX (`docs/classroom-tests.md`), incluida la etapa CAN real.
 2. Integrar el segundo cliente (`docs/cliente-adicional.md`).

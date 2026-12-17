@@ -1,7 +1,6 @@
 # Cómo conectar un cliente adicional al servidor
 
-Guía para el segundo cliente (Richie). **Todavía no está integrado.** El servidor actual ya puede
-responderle, pero no lo distingue del cliente original. Ver "Pendiente".
+Guía para el segundo cliente (Richie). El servidor ya puede responderle, pero no lo distingue del cliente original. Ver "Pendiente".
 
 ## Red
 
@@ -11,6 +10,8 @@ responderle, pero no lo distingue del cliente original. Ver "Pendiente".
 | Tu dirección (propuesta) | `192.168.77.3/24`, sin gateway |
 | MAC (si usas otra STM32) | `02:00:00:00:77:03` (debe ser única en la red) |
 | Medio | switch aislado o cable al servidor; sin DHCP |
+
+Si tu cliente es otra STM32F769I-DISCO, copia `placa-cliente/`, cambia en el `.ioc` *LWIP → IP_ADDRESS* y *ETH → MAC Address* y regenera con CubeMX.
 
 ## Mensaje
 
@@ -31,25 +32,23 @@ Pasos de tu cliente:
 
 `0x81` solo significa "trama válida". No implica que se haya ejecutado ninguna acción.
 
-## Limitaciones actuales que debes manejar
+## Limitaciones que debes manejar
 
-- El servidor atiende **una conexión a la vez**. Si el otro cliente está conectado, tu conexión
-  se rechaza. Reintenta tras unos cientos de milisegundos.
-- La red entre placas todavía tiene un fallo abierto (issue #1): el cliente original no recibe a
-  tiempo la respuesta. Un `TIMEOUT` puede venir del servidor y no de tu código.
+- El servidor atiende **una conexión a la vez**. Si el otro cliente está conectado, tu conexión se rechaza. Reintenta tras unos cientos de milisegundos.
+- El servidor aborta una conexión que pasa 5 s sin enviar datos.
 
 ## Prueba desde un PC (sin placa)
 
-Con el PC configurado en `192.168.77.3/24`:
+Con el PC configurado en `192.168.77.3/24`, usa Hercules (*TCP Client*, `192.168.77.2:5000`, envío HEX `54 01 00 00 00 01`) o:
 
 ```sh
 printf '\x54\x01\x00\x00\x00\x01' | nc -w 3 192.168.77.2 5000 | xxd
 # esperado: 5481 0000 0001
 ```
 
+El terminal serie del servidor (115200) muestra cada petición recibida.
+
 ## Pendiente (no decidido)
 
-- **Identidad:** propuesta, que el servidor distinga a cada cliente por la IP de origen de la
-  conexión. Así se mantiene el formato de 6 bytes. Hoy el servidor no lo usa.
-- **Acción:** qué hace el sistema con tu evento frente al del botón (p. ej. apagar en lugar de
-  alternar el LED). Depende de la etapa CAN (`docs/entrega.md`, sección 5).
+- **Identidad:** propuesta, que el servidor distinga a cada cliente por la IP de origen de la conexión. Así se mantiene el formato de 6 bytes. Hoy el servidor no lo usa.
+- **Acción:** qué hace el sistema con tu evento frente al del botón (p. ej. apagar en lugar de alternar el LED).

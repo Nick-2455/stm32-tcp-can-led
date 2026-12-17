@@ -1,26 +1,20 @@
-# Classroom hardware checklist
+# Pruebas en clase
 
-Offline tests and builds do not verify hardware. Bring two STM32F769I-DISCO boards, power/debug cables, and a direct RJ45 cable or isolated switch. No CAN shield or external LED node is required for these stages. Follow classroom power and debugger procedures before handling equipment; do not use live rewiring as a failure test.
+Material: dos STM32F769I-DISCO con sus cables USB, un cable RJ45 directo o un switch aislado y, para la etapa CAN, el CAN Shield con el bus y el nodo LM3S2110. Abre un terminal serie a **115200 8N1** en el COM virtual del ST-LINK de cada placa.
 
-| Stage | Action | Expected evidence |
+| Etapa | Acción | Evidencia esperada |
 | --- | --- | --- |
-| Build | Run `make test` and `make -j6 firmware` | Both maps pass the SRAM1 check; both image sets are present |
-| Startup | Flash and verify each corrected image on its assigned board, reset, and check both boards before testing Ethernet | `uwTick` advances on each board, the `IC` and `DC` bits in `SCB->CCR` are clear, and neither board enters HardFault |
-| Link | With the correct image on each board, verify link LEDs on the isolated connection | Both PHYs negotiate; if direct does not work, try the isolated switch |
-| Button | Start both boards, wait for link, then press and hold PA0 once | `client_sequence` and `server_accepted` each increment once; `client_result` is `CLIENT_ACCEPTED` |
-| Repeat | Release for at least 50 ms and press again | One new sequence and one new server validation |
-| Link absent | Boot the client with no Ethernet link and press PA0 | `CLIENT_NO_LINK`; no false acceptance and no queued request |
-| Peer absent | Use an isolated switch with client link up but no server endpoint | Attempt fails or reports `CLIENT_TIMEOUT` within the connect budget |
-| Recovery | Restore the agreed connection and repeat after link negotiation | A fresh press connects and receives a matching reply without a reset |
+| Compilación | *Build Project* en `placa-servidor` y `placa-cliente` | 0 errores y 0 avisos en ambos |
+| Arranque | Programa cada placa y reinicia | El servidor imprime `Servidor 192.168.77.2:5000` y `CAN1: listo, Normal 250 kbit/s` (o `NO disponible` sin shield); el cliente imprime su banner |
+| Servidor solo | Desde un PC `192.168.77.3/24`, Hercules envía `54 01 00 00 00 01` a `192.168.77.2:5000` | Respuesta `54 81 00 00 00 01`; UART del servidor: `ACCEPTED`; LD1 parpadea |
+| Trama inválida | Hercules envía `53 01 00 00 00 02` | Respuesta `54 82 00 00 00 02`; LD1 no cambia |
+| CAN Loopback | `CAN_LOOPBACK 1`, recompila el servidor y envía una petición válida | UART: `CAN TX: ID 0x700 dato 01` seguido de `CAN RX: ID 0x700 DLC 1 dato 01` |
+| Botón | Con ambas placas enlazadas, pulsa USER en el cliente | UART del cliente: `secuencia N -> ACCEPTED`; servidor: `ACCEPTED` y `CAN TX` |
+| Repetición | Suelta al menos 50 ms y vuelve a pulsar | Una secuencia nueva y una validación nueva |
+| Sin servidor | Pulsa con el servidor apagado | `TIMEOUT` en el cliente a los 3 s |
+| CAN real | `CAN_LOOPBACK 0`, shield y LM3S2110 conectados | El LED remoto alterna con cada petición aceptada |
+| Inactividad | Conecta con Hercules y no envíes nada | El servidor aborta la conexión a los 5 s |
 
-## Current checkpoint
+Anota la imagen o el commit, el papel de cada placa, el cableado (directo o switch) y las etapas que fallen o no se prueben.
 
-The cache startup correction has passed physical tick/cache/fault-register checks on both boards, but the last button exchange still ended in `CLIENT_TIMEOUT` with `server_accepted == 0`. The PHY read-error correction passed fresh builds of both ARM images and both SRAM1 maps, but has not been tested on boards. A failed MDIO read now preserves the current link state rather than treating an unreadable status as a confirmed cable loss; `make link-test` verifies this with host peripheral stubs, not hardware.
-
-`make wire-test` additionally passes each real application role with vendored lwIP and production Ethernet copy code against a modeled raw peer. The six request/reply bytes survive this host software path. Zeroed payload with a stale checksum is rejected without changing server counters or accepting on the client. Actual DMA/HAL/wire behavior is still untested by this check.
-
-For the remaining timeout, capture the six application bytes in the lwIP pbuf and copied TX buffer **before TX OWN**, then the corresponding RX frame **before RX OWN is returned**. Record IP/TCP lengths/checksums, descriptor lengths/status and DMAOMR.ST at the same time. This avoids inferring wire corruption from an RX buffer already available for DMA reuse. If TX stops again, identify the DMAOMR writer/call path; do not assume PHY errors, automatic padding, barriers or periodic poll-demand are the established cause. The prior DSB-only and poll-demand experiments both failed to establish TCP.
-
-The baseline client entered HardFault in the legacy D-cache disable routine before the first tick. Host cache tests check the software policy only; they do not execute the Cortex-M7 maintenance instructions and cannot rule out a repeat of that fault. If startup fails, record the tick, cache bits and fault status registers before calling any TCP test a pass.
-
-Record image/commit, board roles, direct or switch wiring, debug values observed, and any failed or untested stages. CAN transmission and physical LED state require independent future tests and must not be inferred from TCP `ACCEPTED`.
+Si CAN no responde (`sin buzon libre` en la UART con el shield conectado), desconecta y vuelve a conectar el micro USB de la placa servidor; en una prueba anterior solo eso lo resolvió.

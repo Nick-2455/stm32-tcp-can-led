@@ -1,11 +1,14 @@
-# Vendor provenance and notices
+# Procedencia de dependencias y licencias
 
-Unless noted below, the files in [`vendor-files.txt`](vendor-files.txt) were copied byte-for-byte from the classroom bundle `TCP-IP-LwIP/LwIP_TCP_HTTP - ALUM/`; each path is relative to both the bundle and `vendor/`. The list is the transitive source/header set for the corrected `TcpUppercase` Arm configuration, including GCC startup and system sources. Build resolution is entirely inside this repository except for the selected toolchain and host utilities. It contains no IDE project, generated executable, or symlink.
+Los dos proyectos (`placa-servidor/`, `placa-cliente/`) se generan con **STM32CubeMX 6.18.1** desde sus `.ioc`, usando el paquete **STM32Cube FW_F7 V1.17.4** del repositorio local de STM32Cube. CubeMX copia en cada proyecto solo los archivos necesarios:
 
-- `vendor/Drivers/STM32F7xx_HAL_Driver/`: legacy ST STM32F7 HAL, including polling Ethernet. The source/header comments retain ST’s copyright and redistribution notices.
-- `vendor/Drivers/CMSIS/`: ARM Cortex-M7 CMSIS Core 4.30 and ST STM32F769 device headers. The ARM and ST notices are in the corresponding headers. `vendor/Src/system_stm32f7xx.c` and `vendor/startup/startup_stm32f769xx.s` retain ST’s redistribution notices as well.
-- `vendor/Middlewares/Third_Party/LwIP/`: the bundle’s lwIP 2.0.3 stack (`src/include/lwip/init.h`) and GCC portability headers. Copyright and redistribution notices are retained in these source/header comments. The internal pool list `src/include/lwip/priv/memp_std.h` has no separate notice in the bundle and is also unchanged.
+- `Drivers/STM32F7xx_HAL_Driver/`: HAL de STM32F7 V1.17.
+- `Drivers/CMSIS/`: CMSIS Core y cabeceras de dispositivo STM32F769.
+- `Drivers/BSP/Components/lan8742/`: driver del PHY LAN8742, seleccionado en *LWIP → Platform Settings*.
+- `Middlewares/Third_Party/LwIP/`: lwIP 2.1.2.
 
-The exception is `stm32f7xx_hal_can.h` and `stm32f7xx_hal_can.c`, copied byte-for-byte from the classroom `Practicas/Drivers` bundle used by `CanLed`. These two files come from STM32F7 HAL V1.3.3; the TCP bundle's remaining HAL is V1.2.5 and does not include a CAN driver. The copied files keep their original license notices.
+Se copió a mano, sin modificar, el BSP de la placa (regla 6.1): `Drivers/BSP/STM32F769I-Discovery/stm32f769i_discovery.c`, `stm32f769i_discovery.h` y `LICENSE.txt` de `STM32Cube_FW_F7_V1.17.4/Drivers/BSP/STM32F769I-Discovery/`.
 
-The TCP bundle does not include standalone license files for this subset. Keep the vendored sources and their embedded notices with any binary distribution, including the corresponding copyright notices, conditions and disclaimers. The project’s own [`common/`](../common/) board/glue code is adapted from the corrected `TcpUppercase` class reference. The client PA0 input and 50 ms debounce follow `CanLed`; neither sibling is a build dependency. Treat this legacy stack as an isolated classroom baseline, not a maintained production network service.
+Todos los archivos conservan sus avisos de copyright de ST, ARM y lwIP. Consérvalos junto con cualquier binario que distribuyas.
+
+La implementación anterior en [`legacy/`](../legacy/) usaba el HAL V1.2.5 y lwIP 2.0.3 del paquete de clase `TCP-IP-LwIP/LwIP_TCP_HTTP - ALUM/`, más `stm32f7xx_hal_can.c/.h` V1.3.3 de `Practicas/Drivers`; su lista de archivos está en [`vendor-files.txt`](vendor-files.txt).

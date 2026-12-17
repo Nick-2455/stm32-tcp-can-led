@@ -1,5 +1,10 @@
 # Guía de depuración del TIMEOUT (issue #1)
 
+> **Histórico.** Esta guía describe el fallo del driver de Ethernet del HAL V1.2.5 usado en
+> [`legacy/`](../legacy/). Los proyectos actuales usan el driver de Ethernet de HAL 1.17
+> generado por CubeMX, que siempre reactiva el DMA de transmisión. Si el `TIMEOUT` se repite con
+> la versión CubeMX, abre un issue nuevo con la salida de la UART de ambas placas.
+
 Objetivo: reproducir exactamente el fallo y razonar con documentación de ST antes de cambiar
 código. **No** añadir barreras, *polling* ni aumentar tiempos límite a ciegas. Eso ya se probó:
 un `__DSB` en TX y un *poll* periódico no lo resolvieron.

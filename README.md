@@ -1,62 +1,61 @@
-# STM32 Ethernet button baseline
+# STM32F769I-DISCO: botón → TCP → CAN → LED
 
-Two STM32F769I-DISCO boards exchange a request and a correlated reply over Ethernet/TCP. Press the client’s blue user button (PA0) once after link-up. The server validates the request and replies `ACCEPTED` or `BAD_REQUEST`. **`ACCEPTED` means request validation only.** On acceptance the server pulses its local LD1 and queues a CAN command to toggle the external LM3S2110 LED. CAN does not delay or change the TCP reply, and the LM3S2110 is not required for TCP.
+Dos placas STM32F769I-DISCO intercambian una petición y una respuesta por Ethernet/TCP. Al pulsar el botón azul USER del cliente (o acercar un objeto al sensor HC-SR04), el cliente envía una trama al servidor. El servidor la valida, responde `ACCEPTED` o `BAD_REQUEST`, enciende su LD1 rojo 200 ms y envía por CAN1 una orden para alternar el LED del nodo LM3S2110. **`ACCEPTED` solo significa que la trama era válida**: CAN no retrasa ni cambia la respuesta TCP.
 
-## Offline build and test
+Ambos firmwares son proyectos **STM32CubeIDE generados con STM32CubeMX 6.18.1** sobre **STM32Cube FW_F7 V1.17.4** (HAL 1.17, lwIP 2.1.2, BSP STM32F769I-Discovery), siguiendo las reglas de la asignatura. Toda la lógica está dentro de los bloques `/* USER CODE BEGIN ... */` de `Core/Src/main.c`.
 
-From the repository root:
+| Carpeta | Contenido |
+| --- | --- |
+| [`placa-servidor/`](placa-servidor/) | `placa-servidor.ioc` y proyecto CubeIDE del servidor (TCP :5000, LD1, CAN1) |
+| [`placa-cliente/`](placa-cliente/) | `placa-cliente.ioc` y proyecto CubeIDE del cliente (botón USER, HC-SR04, TCP) |
+| [`legacy/`](legacy/) | Implementación anterior con Makefile, HAL V1.2.5 y lwIP 2.0.3, conservada como referencia |
+| [`docs/`](docs/) | Entrega, pruebas en clase y guía para un cliente adicional |
+
+## Compilar y programar
+
+1. En STM32CubeIDE: *File → Open Projects from File System…* y selecciona `placa-servidor/` o `placa-cliente/`.
+2. *Project → Build Project*. El ejecutable queda en `Debug/<placa>.elf`.
+3. *Run → Debug As → STM32 C/C++ Application* con el ST-LINK de cada placa.
+
+Para volver a generar el código, abre el `.ioc` en STM32CubeMX y pulsa *Generate Code*. El código de usuario, la ruta del BSP y las secciones del linker se conservan. Si regeneras desde línea de comandos:
 
 ```sh
-make test                # Host C compiler and Python 3; no sockets or boards
-make cache-test          # Run just the startup cache policy tests
-make link-test           # Real driver link poll with host HAL/MDIO stubs
-make wire-test           # Real client/server + lwIP + driver copies; modeled hardware/peer
-make -j6 firmware        # Build both images and validate both linker maps
-make -C placa-cliente    # Build just the client
-make -C placa-servidor   # Build just the server
+/Applications/STMicroelectronics/STM32CubeMX.app/Contents/MacOs/STM32CubeMX -q script.txt
+# script.txt:
+#   config load <ruta>/placa-servidor/placa-servidor.ioc
+#   project generate
+#   exit
 ```
 
-Firmware produces `<board>/build/<board>.{elf,hex,bin,map}`. It requires GNU Arm Embedded tools and Python 3. The default `GCC_PATH` in [`common/firmware.mk`](common/firmware.mk) is the classroom-approved STM32CubeIDE GNU Arm 14.3 toolchain. Override it with `make firmware GCC_PATH=/path/to/toolchain/bin`, or use `make firmware GCC_PATH=` if `arm-none-eabi-gcc`, `objcopy` and `size` (all prefixed `arm-none-eabi-`) are already on `PATH`. Build scripts do not access the network, flash boards, or require any sibling project. The shared linker script places Ethernet DMA, stack and data in SRAM1. Startup keeps both Cortex-M7 caches disabled for the legacy Ethernet DMA path: it skips cache maintenance for a cache already off and uses the CMSIS disable routine for each cache that is on (I-cache before D-cache when both are on).
+Si el repositorio está en una carpeta sincronizada con iCloud (`~/Documents`), al regenerar pueden aparecer copias `archivo 2.c` que rompen el enlazado por definiciones duplicadas. Bórralas o mueve el repositorio fuera de iCloud.
 
-## Verification status
+## Depuración por UART
 
-Independent offline verification **passed** on the isolated firmware snapshot `a3bbe91`: both ARM firmware builds, both SRAM1 map checks, and three extra TCP probes (`retry-fin`, `blocked-expiry`, and `wrap-invalid`). `make test` runs those probes alongside eleven TCP host scenarios (including CAN queue and completion handling) and LAN8742A PHY tests. The firmware builds report legacy HAL unused-parameter warnings and newlib `nosys` warnings for unimplemented file I/O system calls; they are not warning-free. Historical test-first RED evidence for the original TCP baseline is unavailable.
+`printf` sale por **USART1 (PA9/PA10, 115200 8N1)**, el puerto COM virtual del ST-LINK. La placa no tiene SWO disponible (PB3 está conectado a la microSD). Abre un terminal serie a 115200 baudios para ver conexiones, peticiones, tramas CAN y resultados.
 
-The original application host tests use raw TCP API fakes, not the real lwIP stack. In particular, the mocked `tcp_close()` branches returning `ERR_MEM` exercise defensive handling only; the vendored `tcp.c` defers the close when sending FIN returns `ERR_MEM` and returns `ERR_OK` to the caller. These checks are not real-stack integration or physical-board proof. The baseline client faulted during startup cache maintenance on one Rev A board. The startup cache tests use a fake `SCB->CCR` and fake CMSIS routines to verify which routines are called and in what order; they cannot reproduce the Cortex-M7 fault or prove the correction on hardware. The startup correction was subsequently flashed and physically checked: ticks advanced on both boards with caches off and no HardFault. However, the actual TCP/button exchange still timed out; no physical TCP success has been established. CAN is implemented and verified offline; the physical CAN bus and external LED remain unverified.
+## Red
 
-The current offline correction distinguishes an unreadable PHY status from a confirmed link loss. An MDIO read error no longer calls `HAL_ETH_Stop()` or clears the interface flags; a successful read showing link loss still stops the MAC. `make link-test` compiles the production driver poll with real lwIP declarations and test-only HAL/MDIO stubs; it does not run the real MAC, DMA or lwIP stack. This corrects a reproduced software defect, **not a confirmed root cause of the physical timeout**. The previously failed TX-only DSB experiment remains explicitly unvalidated. Fresh ARM builds and both SRAM1 map checks passed for the current correction. [Two-board checks](docs/classroom-tests.md), including capture of payload bytes before DMA ownership is returned, remain pending. The independent all-mode error/recovery probe is preserved in `tests/link_extra.c` and runs with `make link-test`.
-
-### Real-stack payload diagnosis
-
-`make wire-test` runs each production role in a fresh host process against a deterministic raw Ethernet peer. It links the vendored lwIP implementation and includes production Ethernet copy code, replacing only HAL/peripheral access. It checks ARP, TCP handshakes, exact request `54 01 00 00 00 11` and reply `54 81 00 00 00 11`, independent IP/TCP checksums, and a real two-pbuf TX chain. An injected six-byte payload replaced with zeros while retaining its original checksum is dropped by real lwIP: no client acceptance or server counter change; a valid retransmission then succeeds.
-
-The host adapter uses 8-byte pool alignment on 64-bit hosts to satisfy native pointers; **firmware retains 4-byte alignment** for the STM32 ABI. This is a software-path integration test, not the same ARM binary, actual vendor HAL execution, simultaneous two-board testing, DMA/cache/barrier validation or a wire capture. Passing narrows the modeled software path but does not establish the physical timeout's cause.
-
-## Ethernet
-
-| Board | IPv4 / mask | Locally administered MAC | TCP |
+| Placa | IPv4 / máscara | MAC | TCP |
 | --- | --- | --- | --- |
-| [Client](placa-cliente/) | `192.168.77.1/24` | `02:00:00:00:77:01` | Dials `192.168.77.2:5000` |
-| [Server](placa-servidor/) | `192.168.77.2/24` | `02:00:00:00:77:02` | Listens on port `5000` |
+| Cliente | `192.168.77.1/24` | `02:00:00:00:77:01` | Se conecta a `192.168.77.2:5000` |
+| Servidor | `192.168.77.2/24` | `02:00:00:00:77:02` | Escucha en el puerto `5000` |
 
-Use an isolated switch with both boards on the same VLAN, or connect the RJ45 ports directly. If direct wiring will not negotiate a link, use the switch; direct copper wiring depends on PHY auto-MDI/MDI-X and may otherwise need a crossover cable. No gateway, DHCP, host IP change, or Internet access is required. Do not attach these static addresses or the legacy classroom stack to a shared or untrusted network. Avoid running duplicate boards with the same image on the same LAN.
+IP estática sin DHCP ni gateway, configurada en el `.ioc` (*LWIP → General Settings*). Conecta las placas con un switch aislado o un cable directo.
 
-## Wire protocol
+## Protocolo
 
-TCP is a byte stream. Each frame is exactly six bytes; there is no delimiter or padding.
+Cada trama TCP tiene exactamente seis bytes:
 
-| Offset | Size | Value |
-| --- | --- | --- |
-| 0 | 1 | Magic/version `0x54` |
-| 1 | 1 | `0x01` request; `0x81` ACCEPTED; `0x82` BAD_REQUEST |
-| 2 | 4 | Request sequence, unsigned big-endian; echoed unchanged in replies |
+| Byte | Valor |
+| --- | --- |
+| 0 | Magic `0x54` |
+| 1 | `0x01` petición · `0x81` ACCEPTED · `0x82` BAD_REQUEST |
+| 2–5 | Secuencia de 32 bits big-endian, devuelta sin cambios |
 
-Example: `54 01 00 00 00 01` → `54 81 00 00 00 01`. A complete frame with the wrong magic or request opcode returns `BAD_REQUEST` with the same four sequence bytes, e.g. `53 01 00 00 00 02` → `54 82 00 00 00 02`. The server retains partial frames between reads, consumes coalesced frames in order, and discards an incomplete final frame on EOF without sending an acknowledgment. There is no attempt to resynchronize a misaligned stream. The client writes one frame per connection and requires one matching reply, then closes. A wrong sequence, magic or reply opcode cannot produce `ACCEPTED`.
+Ejemplo: `54 01 00 00 00 01` → `54 81 00 00 00 01`. Una trama completa con magic o tipo incorrectos recibe `54 82` con la misma secuencia. El servidor conserva tramas parciales entre lecturas, procesa en orden varias tramas recibidas juntas y descarta una trama incompleta al cerrarse la conexión. El cliente abre una conexión por pulsación, envía una trama, espera una respuesta y cierra.
 
-## Server CAN output
+Para probar el servidor sin la placa cliente, usa Hercules (*TCP Client*, `192.168.77.2:5000`, envío en HEX `54 01 00 00 00 01`) desde un PC con IP `192.168.77.3/24`.
 
-CAN1 uses PB8 (RX) and PB9 (TX), AF9, at 250 kbit/s. The server sends standard data frames with ID `0x700`, DLC 1, and byte `01` or `00`. A successful bus acknowledgment advances the commanded state so the next accepted request asks for the opposite state. It does not confirm that the remote LED changed. Invalid requests do not queue CAN work. See the [server README](placa-servidor/README.md) for the queue limits, failure behavior, and SWD diagnostics.
+## CAN
 
-Spanish delivery docs: [architecture, protocol and wiring](docs/entrega.md), [timeout debugging guide](docs/depuracion.md) and [additional client guide](docs/cliente-adicional.md).
-
-See [classroom checks](docs/classroom-tests.md) for hardware validation and [vendor provenance](docs/vendor-provenance.md) for dependency and license locations.
+CAN1 en PB8 (RX) / PB9 (TX) con el CAN Shield, 250 kbit/s con APB1 = 54 MHz (Prescaler 12, BS1 15, BS2 2, SJW 1). Tramas de datos estándar ID `0x700`, DLC 1, dato `01`/`00`, alternando el estado ordenado. Para probar sin bus, pon `#define CAN_LOOPBACK 1` en `placa-servidor/Core/Inc/main.h`: el servidor usa Prescaler 27, BS1 6, BS2 1, activa el pull-up de RX y muestra por UART sus propias tramas recibidas. Detalles en el [README del servidor](placa-servidor/README.md).

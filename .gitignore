@@ -14,3 +14,8 @@ Release/
 .metadata/
 .idea/
 .vscode/
+**/.settings/language.settings.xml
+
+# Conflict copies created by iCloud Drive when CubeMX rewrites files
+* [0-9]
+* [0-9].*

@@ -13,6 +13,14 @@ Ambos firmwares son proyectos **STM32CubeIDE generados con STM32CubeMX 6.18.1** 
 
 ## Compilar y programar
 
+Para repetir la prueba con las tres placas, carga `placa-servidor` en el
+servidor (`192.168.77.2`), `placa-cliente` en el cliente del botón
+(`192.168.77.1`) y [`cliente-sensor-migracion`](cliente-sensor-migracion/)
+en el cliente del HC-SR04 (`192.168.77.3`, MAC `02:00:00:00:77:03`).
+Conecta los tres puertos Ethernet al mismo switch. Prueba primero el botón
+USER y después acerca un objeto a 10 cm del sensor: en ambos casos debe
+destellar el LED rojo del servidor.
+
 1. En STM32CubeIDE: *File → Open Projects from File System…* y selecciona `placa-servidor/` o `placa-cliente/`.
 2. *Project → Build Project*. El ejecutable queda en `Debug/<placa>.elf`.
 3. *Run → Debug As → STM32 C/C++ Application* con el ST-LINK de cada placa.

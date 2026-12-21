@@ -1,4 +1,5 @@
 # STM32F769I-DISCO: botón → TCP → CAN → LED
+> [Entrega final: montaje, ejecución y funcionamiento de las tres placas](docs/entrega-final.md)
 
 Dos placas STM32F769I-DISCO intercambian una petición y una respuesta por Ethernet/TCP. Al pulsar el botón azul USER del cliente (o acercar un objeto al sensor HC-SR04), el cliente envía una trama al servidor. El servidor la valida, responde `ACCEPTED` o `BAD_REQUEST`, enciende su LD1 rojo 200 ms y envía por CAN1 una orden para alternar el LED del nodo LM3S2110. **`ACCEPTED` solo significa que la trama era válida**: CAN no retrasa ni cambia la respuesta TCP.
 

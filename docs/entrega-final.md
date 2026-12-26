@@ -113,3 +113,13 @@ Resultados del cliente: `ACCEPTED`, `REJECTED`, `PROTOCOL_ERROR`, `TIMEOUT`, `TC
 | `TCP_ERROR` | Otro cliente estaba conectado; probar uno a la vez. |
 | LD1 destella pero el LED remoto no | Revisar `CAN_LOOPBACK 0`, el shield y el bus. Si sigue sin responder, desconectar y reconectar el micro USB del servidor. |
 | Red intermitente | Dos placas con la misma IP: recargar cada una con su proyecto. |
+
+## 8. Declaración de uso de inteligencia artificial
+
+Se utilizó IA generativa como apoyo para desarrollar y explicar la integración del sensor HC-SR04, revisar el código y preparar las instrucciones de prueba. El equipo compiló el proyecto y comprobó en las placas la activación del LED del servidor mediante el botón y el sensor.
+
+## 9. Cómo usar la entrega reducida de eGela
+
+Los seis ficheros entregados no son un proyecto autónomo. Descargue la base completa del equipo (https://github.com/Nick-2455/stm32-tcp-can-led/tree/608ab0e), extraiga el ZIP sobre la raíz de esa copia respetando las carpetas y siga el apartado 3. No hace falta regenerar código para compilar. Si CubeIDE se detiene en `main` al iniciar la depuración, pulse **Resume** en cada placa.
+
+Para comprobar la demostración básica, observe **LD1 del servidor**: una pulsación de USER en el cliente `.1` y después un objeto a 10 cm en el cliente `.3` deben producir dos destellos separados. El nodo CAN no es necesario para esta comprobación.

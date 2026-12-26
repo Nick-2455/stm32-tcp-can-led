@@ -120,6 +120,6 @@ Se utilizó IA generativa como apoyo para desarrollar y explicar la integración
 
 ## 9. Cómo usar la entrega reducida de eGela
 
-Los seis ficheros entregados no son un proyecto autónomo. Descargue la base completa del equipo (https://github.com/Nick-2455/stm32-tcp-can-led/tree/e5de06c), extraiga el ZIP sobre la raíz de esa copia respetando las carpetas y siga el apartado 3. No hace falta regenerar código para compilar. Si CubeIDE se detiene en `main` al iniciar la depuración, pulse **Resume** en cada placa.
+Los seis ficheros entregados no son un proyecto autónomo. Descargue la base completa del equipo (https://github.com/Nick-2455/stm32-tcp-can-led), extraiga el ZIP sobre la raíz de esa copia respetando las carpetas y siga el apartado 3. No hace falta regenerar código para compilar. Si CubeIDE se detiene en `main` al iniciar la depuración, pulse **Resume** en cada placa.
 
 Para comprobar la demostración básica, observe **LD1 del servidor**: una pulsación de USER en el cliente `.1` y después un objeto a 10 cm en el cliente `.3` deben producir dos destellos separados. El nodo CAN no es necesario para esta comprobación.
